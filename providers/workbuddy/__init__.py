@@ -242,7 +242,11 @@ def _refresh_catalog(api_key: str | None, base_url: str | None, timeout: float =
     try:
         req = urllib.request.Request(url + "/models", headers={"Authorization": f"Bearer {api_key}"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return wb_util.save_models(wb_util.catalog_table(json.loads(resp.read().decode("utf-8"))))
+            table = wb_util.catalog_table(json.loads(resp.read().decode("utf-8")))
+        saved = wb_util.save_models(table)
+        if table:
+            wb_util.write_rates_plugin(table)  # credit-rate badges in Desktop's model picker
+        return saved
     except Exception as exc:  # offline pool: keep the cached catalog
         logger.debug("workbuddy: catalog refresh from %s failed: %s", url, exc)
         return False

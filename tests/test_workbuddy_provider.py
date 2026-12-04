@@ -159,3 +159,24 @@ class CatalogTableTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RatesPluginTests(unittest.TestCase):
+    TABLE = {"deepseek-v4.1-flash": {"credits": "x0.11 credits"}, "hy4flash-free": {"credits": "x0.00 credits"},
+             "kimi-k3-1": {"credits": "x1.62 credits"}, "odd": {"credits": None}}
+
+    def test_badges(self):
+        self.assertEqual(wb.rates_table(self.TABLE),
+                         {"deepseek-v4.1-flash": "×0.11", "hy4flash-free": "×0", "kimi-k3-1": "×1.62"})
+
+    def test_written_only_where_desktop_keeps_plugins_and_only_on_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertFalse(wb.write_rates_plugin(self.TABLE, home=home))  # no desktop-plugins dir
+            (home / "desktop-plugins").mkdir()
+            self.assertTrue(wb.write_rates_plugin(self.TABLE, home=home))
+            js = (home / "desktop-plugins" / "codebuddy-rates" / "plugin.js").read_text(encoding="utf-8")
+            self.assertIn('"deepseek-v4.1-flash": "×0.11"', js)
+            self.assertNotIn("/*__RATES__*/", js)
+            self.assertIn("modelMenu.row", js)
+            self.assertFalse(wb.write_rates_plugin(self.TABLE, home=home))  # unchanged

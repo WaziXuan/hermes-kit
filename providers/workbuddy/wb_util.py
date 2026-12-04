@@ -239,3 +239,51 @@ def models_stale(max_age_s: float = 6 * 3600, path: Path | None = None) -> bool:
         return time.time() - (path or models_cache()).stat().st_mtime > max_age_s
     except OSError:
         return True
+
+
+def rate_badge(credits: Any) -> str:
+    """The catalog's "x0.11 credits" as the picker badge "×0.11" ("×0" for a free model); "" if unknown."""
+    m = re.search(r"(\d+(?:\.\d+)?)", str(credits or ""))
+    if not m:
+        return ""
+    value = float(m.group(1))
+    return "×0" if value == 0 else f"×{m.group(1)}"
+
+
+def rates_table(table: dict[str, dict[str, Any]]) -> dict[str, str]:
+    return {mid: badge for mid, entry in table.items() if (badge := rate_badge((entry or {}).get("credits")))}
+
+
+def _kit_dirs() -> list[Path]:
+    """hermes-kit checkouts this provider may run beside: next to this file (a checkout, tests), then the
+    installed plugin (Hermes runs providers from a runtime copy)."""
+    dirs = [Path(__file__).resolve().parent.parent.parent]
+    home = os.getenv("HERMES_HOME") or str(Path(os.getenv("LOCALAPPDATA") or Path.home()) / "hermes")
+    dirs.append(Path(home) / "plugins" / "hermes-kit")
+    return dirs
+
+
+def write_rates_plugin(table: dict[str, dict[str, Any]], home: Path | None = None) -> bool:
+    """(Re)write Desktop's codebuddy-rates plugin with the catalog's credit rates. Only where Desktop keeps
+    plugins (<hermes home>/desktop-plugins exists) and only when the table changed."""
+    rates = rates_table(table)
+    if not rates:
+        return False
+    home = home or _cache_dir().parent
+    plugins = home / "desktop-plugins"
+    if not plugins.is_dir():
+        return False
+    template = next((d / "desktop-plugins" / "codebuddy-rates" / "plugin.template.js" for d in _kit_dirs()
+                     if (d / "desktop-plugins" / "codebuddy-rates" / "plugin.template.js").is_file()), None)
+    if template is None:
+        return False
+    js = template.read_text(encoding="utf-8").replace("/*__RATES__*/{}", json.dumps(rates, ensure_ascii=False))
+    target = plugins / "codebuddy-rates" / "plugin.js"
+    try:
+        if target.is_file() and target.read_text(encoding="utf-8") == js:
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(js, encoding="utf-8")
+        return True
+    except OSError:
+        return False

@@ -113,6 +113,17 @@ if ($hasCb) {
     Write-Host "CodeBuddy CLI not found (optional) -> install it, sign in once with: codebuddy, then rerun"
 }
 
+# 3b. credit-rate badges in Desktop's model picker, from the WorkBuddy catalog the provider cached from your pool
+#     (the provider rewrites them on each catalog refresh)
+$wbCatalog = Join-Path $hhome 'cache\workbuddy-models.json'
+$pyExe = (Get-Command python -ErrorAction SilentlyContinue).Source
+if ((Test-Path $wbCatalog) -and $pyExe) {
+    $env:HERMES_HOME = $hhome
+    $code = "import sys; sys.path.insert(0, sys.argv[1]); import wb_util; print(wb_util.write_rates_plugin(wb_util.load_models()))"
+    $out = & $pyExe -c $code (Join-Path $plugin 'providers\workbuddy') 2>&1 | Out-String
+    Write-Host "model picker credit rates: $(if ($out -match 'True') { 'written' } else { 'unchanged' })"
+}
+
 # 4. subagents on a model the user names; without a name it routes like Hermes' default backend
 Set-HermesKeys delegation ([ordered]@{ backend = 'pick-model' })
 
