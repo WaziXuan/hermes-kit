@@ -199,6 +199,12 @@ export default {
   name: 'CodeBuddy Usage',
   register(ctx) {
     ctx.i18n.register(STRINGS)
-    ctx.register({ id: 'chip', area: 'statusBar.right', order: 111, render: () => jsx(Chip, {}) })
+    // Passed as `data` (no top-level render) so the item keeps its toggleLabel: the status bar's
+    // right-click "Show in status bar" menu lists only items that have one.
+    const zh = /^zh/i.test((globalThis.navigator && navigator.language) || '')
+    ctx.register({
+      id: 'chip', area: 'statusBar.right', order: 111,
+      data: { id: 'codebuddy-usage', toggleLabel: zh ? 'CodeBuddy 积分' : 'CodeBuddy credits', render: () => jsx(Chip, {}) }
+    })
   }
 }

@@ -404,6 +404,12 @@ export default {
   register(ctx) {
     pluginCtx = ctx
     ctx.i18n.register(STRINGS)
-    ctx.register({ id: 'chip', area: 'statusBar.right', order: 110, render: () => jsx(Chip, {}) })
+    // Passed as `data` (no top-level render) so the item keeps its toggleLabel: the status bar's
+    // right-click "Show in status bar" menu lists only items that have one.
+    const zh = /^zh/i.test((globalThis.navigator && navigator.language) || '')
+    ctx.register({
+      id: 'chip', area: 'statusBar.right', order: 110,
+      data: { id: 'antigravity-usage', toggleLabel: zh ? 'Antigravity 额度' : 'Antigravity quota', render: () => jsx(Chip, {}) }
+    })
   }
 }
