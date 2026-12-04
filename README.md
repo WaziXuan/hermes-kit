@@ -72,8 +72,8 @@ installed the third-party `antigravity-oauth` plugin (`npx hermes-antigravity-oa
 app. Bootstrap then copies `agy.exe` where the Store build can run it, sets the environment fixes and installs
 two status-bar chips. `-AgySync` adds a hidden task that keeps that copy current (switch: "Keep agy up to date").
 
-**Image reading**: `vision_analyze` goes to Hy4 Flash on WorkBuddy (about 4 s and 0.04 credits per image)
-with Gemini via agy-vision as fallback, or to agy-vision alone. Bootstrap sets this only when one of them
+**Image reading**: `vision_analyze` goes to Hy4 Flash Free on WorkBuddy (about 3 s, 0 credits per image),
+then paid Hy4 Flash (about 0.04 credits), then Gemini via agy-vision, or to agy-vision alone. Bootstrap sets this only when one of them
 is set up.
 
 **Live Chrome** (`chrome_cdp.py`): with the setting on, browser tools attach to the Chrome you are using

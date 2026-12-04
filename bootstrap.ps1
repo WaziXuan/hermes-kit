@@ -165,14 +165,18 @@ if ($FakeIpRange) {
     Write-Host "security.fake_ip_ranges = $($FakeIpRange -join ', ')"
 }
 
-# 9. vision_analyze: Hy4 Flash on WorkBuddy without thinking (~4 s, ~0.04 credits per image), falling back to
-#    Gemini through agy-vision; or agy-vision alone. Left alone when neither is set up.
+# 9. vision_analyze: Hy4 Flash Free on WorkBuddy without thinking (~3 s, 0 credits per image; a promotional
+#    model, so paid Hy4 Flash, ~0.04 credits, follows), then Gemini through agy-vision; or agy-vision alone.
+#    Left alone when neither is set up.
 $agVision = [ordered]@{ provider = 'agy-vision'; model = 'gemini-4-hydrogen-low' }
 if ($hasWb) {
-    $v = [ordered]@{ provider = 'workbuddy'; model = 'hy4flash'; reasoning_effort = 'none' }  # low still thinks 1-2k tokens on Hermes' describe-everything prompt
-    if ($hasAg) { $v.fallback_chain = @($agVision) }
+    # low still thinks 1-2k tokens on Hermes' describe-everything prompt, so no thinking at all
+    $v = [ordered]@{ provider = 'workbuddy'; model = 'hy4flash-free'; reasoning_effort = 'none' }
+    $chain = @([ordered]@{ provider = 'workbuddy'; model = 'hy4flash'; reasoning_effort = 'none' })
+    if ($hasAg) { $chain += $agVision }
+    $v.fallback_chain = $chain
     Set-HermesKeys auxiliary.vision $v
-    Write-Host "vision model: workbuddy / hy4flash$(if ($hasAg) { ' (fallback agy-vision)' })"
+    Write-Host "vision model: workbuddy / hy4flash-free (fallback hy4flash$(if ($hasAg) { ', agy-vision' }))"
 } elseif ($hasAg) {
     Set-HermesKeys auxiliary.vision $agVision
     Write-Host "vision model: agy-vision / gemini-4-hydrogen-low"
