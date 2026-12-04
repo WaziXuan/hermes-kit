@@ -49,19 +49,32 @@ def _kit_flag(key: str, default: bool = True) -> bool:
 
 
 def _cb_credits():
-    """providers/codebuddy/cb_credits.py of the same hermes-kit checkout (this folder is linked into Hermes)."""
+    """The CodeBuddy provider's cb_credits.py. Hermes runs each provider from its own copy, so look next to this
+    folder first (a checkout, tests), then in the linked model-providers/codebuddy and the hermes-kit plugin."""
     import importlib.util
     from pathlib import Path
 
-    path = Path(__file__).resolve().parent.parent / "codebuddy" / "cb_credits.py"
+    candidates = [Path(__file__).resolve().parent.parent / "codebuddy"]
     try:
-        spec = importlib.util.spec_from_file_location("hermes_kit_cb_credits", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-    except Exception as exc:
-        logger.debug("workbuddy: no CodeBuddy credits module at %s: %s", path, exc)
-        return None
+        from hermes_constants import get_hermes_home
+
+        home = Path(get_hermes_home())
+        candidates += [home / "plugins" / "model-providers" / "codebuddy",
+                       home / "plugins" / "hermes-kit" / "providers" / "codebuddy"]
+    except Exception:
+        pass
+    for folder in candidates:
+        path = folder / "cb_credits.py"
+        if not path.is_file():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("hermes_kit_cb_credits", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+        except Exception as exc:
+            logger.debug("workbuddy: could not load %s: %s", path, exc)
+    return None
 
 
 class _AsyncWorkBuddy:

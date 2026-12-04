@@ -113,6 +113,26 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(len(snap.windows), 2)
 
 
+class RuntimeCopyTests(unittest.TestCase):
+    def test_finds_credits_through_hermes_home_when_run_from_a_copy(self):
+        import shutil
+        import tempfile
+        mod, _ = load("workbuddy", {})
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "runtime" / "workbuddy"
+            copy.mkdir(parents=True)
+            home = Path(tmp) / "home"
+            kit = home / "plugins" / "hermes-kit" / "providers" / "codebuddy"
+            kit.mkdir(parents=True)
+            shutil.copy(ROOT / "providers" / "codebuddy" / "cb_credits.py", kit / "cb_credits.py")
+            consts = ModuleType("hermes_constants")
+            consts.get_hermes_home = lambda: home
+            with patch.object(mod, "__file__", str(copy / "__init__.py")),                     patch.dict(sys.modules, {"hermes_constants": consts}):
+                credits = mod._cb_credits()
+            self.assertIsNotNone(credits)
+            self.assertTrue(hasattr(credits, "usage_snapshot"))
+
+
 def _load_credits():
     spec = importlib.util.spec_from_file_location("cb_credits_t", ROOT / "providers" / "codebuddy" / "cb_credits.py")
     mod = importlib.util.module_from_spec(spec)
