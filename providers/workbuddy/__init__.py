@@ -1,0 +1,156 @@
+"""WorkBuddy account pool as a Hermes model provider.
+
+Plain OpenAI chat/completions against the WorkBuddy gateway, so tool calls are native (no text bridge,
+no CLI process per turn). Each account is one API key in Hermes' credential pool
+(``hermes auth add workbuddy --type api-key --label <name>``); the pool picks a key per request and, with
+``classify_api_error`` below, benches a key whose credits ran out (14018) or that is rate limited (6004)
+and retries on the next one. Linked into ``$HERMES_HOME/plugins/model-providers/workbuddy`` by bootstrap.ps1. The key can also be set in
+Desktop -> Plugins -> hermes-kit ("WorkBuddy key", stored in .env as WORKBUDDY_API_KEY), next to the pool URL.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from providers import register_provider
+from providers.base import ProviderProfile
+
+try:
+    from . import wb_util
+except ImportError:  # imported as a flat module (tests)
+    import wb_util  # type: ignore[no-redef]
+
+
+def _pool_url() -> str:
+    """hermes-kit setting ``workbuddy_pool_url`` (Desktop -> Plugins -> hermes-kit): your own account pool
+    (pool/wb_pool.py). Empty = the gateway itself, with the keys in Hermes' credential pool."""
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        value = ((((load_config_readonly() or {}).get("plugins") or {}).get("entries") or {})
+                 .get("hermes-kit") or {}).get("settings", {}).get("workbuddy_pool_url")
+    except Exception:
+        return ""
+    return str(value).strip().rstrip("/") if isinstance(value, str) else ""
+
+
+class _AsyncWorkBuddy:
+    """Async facade for Hermes' auxiliary path, over the sync client (keeps the streaming fix below)."""
+
+    def __init__(self, sync_client: Any):
+        import asyncio
+        from types import SimpleNamespace
+
+        async def create(**kwargs: Any) -> Any:
+            if kwargs.get("stream"):  # an async caller wants an async iterator
+                chunks = await asyncio.to_thread(lambda: list(sync_client.chat.completions.create(**kwargs)))
+
+                async def gen():
+                    for c in chunks:
+                        yield c
+                return gen()
+            return await asyncio.to_thread(sync_client.chat.completions.create, **kwargs)
+
+        self._sync = sync_client
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sync, name)
+
+
+def _client_class():
+    from openai import OpenAI
+
+    class WorkBuddyOpenAI(OpenAI):
+        """OpenAI client that never sends a non-streaming request (the gateway answers those with 11101):
+        stream=False is sent as a stream and assembled into one completion."""
+        HERMES_ASYNC_CLIENT = _AsyncWorkBuddy
+
+        def __init__(self, *args: Any, **kwargs: Any):
+            super().__init__(*args, **kwargs)
+            completions = self.chat.completions
+            original = completions.create
+
+            def create(*a: Any, **kw: Any) -> Any:
+                if kw.get("stream"):
+                    return original(*a, **kw)
+                kw = {**kw, "stream": True, "stream_options": {**(kw.get("stream_options") or {}), "include_usage": True}}
+                return wb_util.assemble(original(*a, **kw))
+
+            completions.create = create
+
+    return WorkBuddyOpenAI
+
+
+class WorkBuddyProfile(ProviderProfile):
+    def create_client(self, **client_kwargs: Any) -> Any:
+        """OpenAI client plus this key's account headers (X-User-Id from the token's ``sub``), so each pooled
+        key is sent as its own account; non-streaming calls go out as streams."""
+        OpenAI = _client_class()
+
+        kwargs = dict(client_kwargs)
+        pool = _pool_url()
+        if pool:  # read per client, so a change in Settings applies to the next request
+            kwargs["base_url"] = pool
+        headers = dict(kwargs.pop("default_headers", None) or {})
+        headers.update(wb_util.account_headers(str(kwargs.get("api_key") or "")))
+        if "http_client" not in kwargs:
+            try:
+                from agent.process_bootstrap import build_keepalive_http_client
+                http = build_keepalive_http_client(str(kwargs.get("base_url") or ""))
+                if http is not None:
+                    kwargs["http_client"] = http
+            except Exception:
+                pass
+        kwargs.setdefault("max_retries", 0)  # Hermes' loop retries and rotates keys
+        allowed = {"api_key", "base_url", "timeout", "max_retries", "http_client", "default_query", "organization",
+                   "project", "websocket_base_url"}
+        return OpenAI(default_headers=headers, **{k: v for k, v in kwargs.items() if k in allowed})
+
+    def prepare_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return wb_util.guard_messages(messages)
+
+    def build_api_kwargs_extras(self, *, reasoning_config: dict | None = None, model: str | None = None,
+                                **context: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        if reasoning_config is None:
+            # nothing asked: auxiliary tasks carry their effort in extra_body.reasoning (the pool maps it),
+            # the main loop always passes a config
+            return {}, {}
+        entry = wb_util.load_models().get(str(model or "").strip()) or {}
+        effort = wb_util.effort_for(reasoning_config, entry.get("efforts"))
+        return {}, ({"reasoning_effort": effort} if effort else {})
+
+    def supported_reasoning_efforts(self, model: str | None) -> tuple[str, ...] | None:
+        entry = wb_util.load_models().get(str(model or "").strip())
+        efforts = entry.get("efforts") if isinstance(entry, dict) else None
+        return tuple(efforts) if efforts else wb_util.EFFORT_LADDER
+
+    def fetch_models(self, *, api_key: str | None = None, base_url: str | None = None,
+                     timeout: float = 15.0) -> list[str] | None:
+        return list(wb_util.load_models()) or list(wb_util.FALLBACK_MODELS)
+
+
+def _classify(error: Any = None, *, status_code: int | None = None, error_code: Any = None, message: Any = "",
+              body: Any = None, model: Any = None, **_: Any) -> dict | None:
+    return wb_util.classify(status_code, body, message or (str(error) if error else ""))
+
+
+workbuddy_profile = WorkBuddyProfile(
+    name="workbuddy",
+    aliases=("wb", "workbuddy-pool"),
+    display_name="WorkBuddy (account pool)",
+    description="DeepSeek, GLM, Kimi, Hunyuan … on your WorkBuddy/CodeBuddy plan over HTTP; one API key per account, "
+                "rotated on rate limits and used-up credits",
+    signup_url="https://www.codebuddy.cn/",
+    env_vars=("WORKBUDDY_API_KEY",),
+    base_url=wb_util.BASE_URL,
+    api_mode="chat_completions",
+    auth_type="api_key",
+    supports_health_check=False,
+    supports_streaming=True,
+    default_aux_model="",
+    fallback_models=wb_util.FALLBACK_MODELS,
+    supports_vision=True,  # DeepSeek V4.1 Flash, Hy4, GLM-5.3 Flash read images (tested)
+    classify_api_error=_classify,
+)
+
+register_provider(workbuddy_profile)

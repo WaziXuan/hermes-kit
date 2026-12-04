@@ -1,0 +1,13 @@
+name: workbuddy
+manifest_version: 2
+version: 0.1.0
+kind: model-provider
+description: "WorkBuddy / CodeBuddy plan over its HTTP API (copilot.tencent.com/v2) with native tool calls. Add one API key per account (hermes auth add workbuddy --type api-key); Hermes' credential pool switches accounts on rate limits and used-up credits."
+author: WaziXuan
+license: Proprietary
+platforms:
+  - windows
+  - linux
+  - macos
+requires_hermes: ">=0.23.5"
+capabilities: []

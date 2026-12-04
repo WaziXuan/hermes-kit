@@ -1,0 +1,115 @@
+diff --git a/__init__.py b/__init__.py
+index afb111e..00c3372 100644
+--- a/__init__.py
++++ b/__init__.py
+@@ -23,9 +23,11 @@ if TYPE_CHECKING:
+ logger = logging.getLogger(__name__)
+ 
+ try:
+-    from .models import _CLI_EFFORTS, _FALLBACK_MODELS, _normalize_effort, supports_effort_flag
++    from .models import (_CLI_EFFORTS, _FALLBACK_MODELS, _FAMILY_EFFORTS, _normalize_effort, collapse_variants,
++                         is_variant_family, supports_effort_flag)
+ except ImportError:  # flat source tree under test
+-    from models import _CLI_EFFORTS, _FALLBACK_MODELS, _normalize_effort, supports_effort_flag
++    from models import (_CLI_EFFORTS, _FALLBACK_MODELS, _FAMILY_EFFORTS, _normalize_effort, collapse_variants,
++                        is_variant_family, supports_effort_flag)
+ 
+ _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
+ _TABLE_HEADERS = {"id", "model", "model id", "model_id"}
+@@ -90,7 +92,12 @@ class AntigravityOAuthProfile(ProviderProfile):
+     def supported_reasoning_efforts(
+         self, model: str | None
+     ) -> tuple[str, ...] | None:
+-        """Native variants own their effort; only suffixless Gemini accepts a flag."""
++        """Native variants own their effort; only suffixless Gemini accepts a flag.
++
++        An opted-in variant family (ANTIGRAVITY_VARIANT_FAMILIES) offers its native variants' efforts.
++        """
++        if is_variant_family(model):
++            return _FAMILY_EFFORTS
+         return _CLI_EFFORTS if supports_effort_flag(model) else ()
+ 
+     def build_api_kwargs_extras(
+@@ -154,7 +161,8 @@ class AntigravityOAuthProfile(ProviderProfile):
+             if res.returncode != 0:
+                 logger.debug("Antigravity model discovery exited %s", res.returncode)
+                 return None
+-            return _parse_model_table(res.stdout)
++            parsed = _parse_model_table(res.stdout)
++            return collapse_variants(parsed) if parsed else parsed
+         except Exception as exc:
+             logger.debug("Antigravity fetch_models failed: %s", exc)
+ 
+diff --git a/models.py b/models.py
+index 0e3aa75..836ec64 100644
+--- a/models.py
++++ b/models.py
+@@ -2,6 +2,8 @@
+ 
+ from __future__ import annotations
+ 
++import os
++
+ # Compatibility exports used by client.py; neither invents account models.
+ _FALLBACK_MODELS: tuple[str, ...] = ()
+ _MODEL_ALIASES: dict[str, str] = {}
+@@ -21,6 +23,50 @@ def supports_effort_flag(model: str | None) -> bool:
+     return bool(model and model.startswith("gemini-") and not model_effort(model))
+ 
+ 
++def variant_families() -> tuple[str, ...]:
++    """Opt-in model families shown as ONE model whose effort picks the native variant.
++
++    ``ANTIGRAVITY_VARIANT_FAMILIES=gemini-4-hydrogen`` (comma-separated) makes the picker list
++    ``gemini-4-hydrogen`` instead of its ``-low/-medium/-high/-xhigh`` variants, and the reasoning
++    effort selector chooses which native variant is called. Unset = upstream behaviour.
++    """
++    raw = os.environ.get("ANTIGRAVITY_VARIANT_FAMILIES", "")
++    return tuple(f.strip() for f in raw.split(",") if f.strip())
++
++
++# Efforts a collapsed family offers; agy's "max" has no native variant and maps to xhigh.
++_FAMILY_EFFORTS = ("low", "medium", "high", "xhigh")
++_FAMILY_DEFAULT_EFFORT = "medium"
++
++
++def is_variant_family(model: str | None) -> bool:
++    return bool(model) and model in variant_families()
++
++
++def family_variant(model: str, effort: str | None) -> str:
++    """``gemini-4-hydrogen`` + ``high`` -> ``gemini-4-hydrogen-high``."""
++    value = _normalize_effort(effort) or _FAMILY_DEFAULT_EFFORT
++    if value == "max":
++        value = "xhigh"
++    return f"{model}-{value}"
++
++
++def collapse_variants(models: list[str]) -> list[str]:
++    """Replace each opted-in family's native variants with the single family ID (first position)."""
++    families = variant_families()
++    if not families:
++        return models
++    out: list[str] = []
++    for m in models:
++        base, _, suffix = m.rpartition("-")
++        if base in families and suffix in _CLI_EFFORTS:
++            if base not in out:
++                out.append(base)
++        elif m not in out:
++            out.append(m)
++    return out
++
++
+ def _normalize_effort(effort: str | None) -> str | None:
+     if not effort:
+         return None
+@@ -41,5 +87,8 @@ def resolve_model_and_effort(
+     An omitted model lets the official CLI choose its own default.
+     """
+     selected = model or ""
++    if is_variant_family(selected):
++        # Opted-in family: the effort picks the native variant; no separate --effort flag.
++        return family_variant(selected, reasoning_effort), None
+     effort = _normalize_effort(reasoning_effort) if supports_effort_flag(selected) else None
+     return selected, effort

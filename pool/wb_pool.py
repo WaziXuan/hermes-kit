@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""WorkBuddy account pool as one OpenAI-compatible endpoint (runs on any always-on Linux box, stdlib only).
+
+Each account is a CodeBuddy CLI sign-in kept alive by that CLI on this machine (its own login, so signing
+WorkBuddy desktop in/out elsewhere never revokes it). Every request reads the account's current token from
+its auth file, so the CLI's refreshes are picked up without a restart.
+
+  POST /v2/chat/completions   forwarded to copilot.tencent.com, streamed back as it arrives
+  GET  /v2/models             the configured model ids
+  GET  /health                accounts, cooldowns, token expiry (no secrets)
+
+Accounts are used one at a time (the gateway's prompt cache is per account); a rate limit (6004/429), used-up
+credits (14018), 401/403 or 5xx before the first byte benches that account and the request goes to the next.
+Usage per request (tokens, cache hits, credits) is appended to usage.jsonl.
+
+Config: ~/wb-pool/config.json  {"listen": "100.x.y.z:8795", "accounts": [{"name": "...", "auth_dir": "..."}]}
+Key:    ~/wb-pool/key           (clients send it as Bearer)
+"""
+from __future__ import annotations
+
+import base64
+import glob
+import hmac
+import http.client
+import json
+import os
+import re
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOME = os.path.expanduser(os.getenv("WB_POOL_HOME") or "~/wb-pool")
+UPSTREAM_HOST = "copilot.tencent.com"
+UPSTREAM_PATH = "/v2/chat/completions"
+COOLDOWN = {"rate": 60, "quota": 6 * 3600, "auth": 300, "server": 15, "network": 30, "block": 60}
+MAX_BODY = 32 * 1024 * 1024
+_CODE = re.compile(r'"code"\s*:\s*(\d{2,6})')
+_QUOTA_TEXT = re.compile(r"额度已用尽|额度.{0,6}用尽|购买加量包|quota\s*exceeded", re.I)
+_RATE_TEXT = re.compile(r"频率限制|rate\s*limit|too\s*many\s*requests|请求过于频繁", re.I)
+MODELS = ["deepseek-v4.1-flash", "deepseek-v4-pro", "glm-5.4", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro",
+          "hy4std", "hy4flash", "minimax-m3.1-flash"]
+
+_lock = threading.Lock()
+_bench: dict[str, tuple[float, str]] = {}  # name -> (until, why)
+_cache: dict[str, tuple[float, dict]] = {}  # auth file -> (mtime, session)
+
+
+def log(msg: str) -> None:
+    print(time.strftime("%m-%d %H:%M:%S"), msg, file=sys.stderr, flush=True)
+
+
+def load_config() -> dict:
+    with open(os.path.join(HOME, "config.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def claims(token: str) -> dict:
+    try:
+        part = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError):
+        return {}
+
+
+def session_for(account: dict) -> dict | None:
+    """The account's current sign-in (re-read when the CLI rewrites the file)."""
+    files = sorted(glob.glob(os.path.join(os.path.expanduser(account["auth_dir"]), "*.info")))
+    best = None
+    for path in files:
+        try:
+            mtime = os.path.getmtime(path)
+            cached = _cache.get(path)
+            if not cached or cached[0] != mtime:
+                with open(path, encoding="utf-8") as f:
+                    _cache[path] = (mtime, json.load(f))
+            s = _cache[path][1]
+        except (OSError, ValueError):
+            continue
+        token = (s.get("auth") or {}).get("accessToken")
+        if not isinstance(token, str):
+            continue
+        nick = (s.get("account") or {}).get("nickname")
+        if account.get("nickname") and nick != account["nickname"]:
+            continue
+        exp = claims(token).get("exp") or 0
+        if best is None or exp > best["exp"]:
+            best = {"token": token, "exp": exp, "sub": claims(token).get("sub"), "session": s}
+    return best
+
+
+def classify(status: int, text: str) -> str | None:
+    """Why this account should be benched, or None when the error belongs to the request."""
+    m = _CODE.search(text or "")
+    code = int(m.group(1)) if m else 0
+    if code == 14018 or _QUOTA_TEXT.search(text or ""):
+        return "quota"
+    if code == 6004 or status == 429 or _RATE_TEXT.search(text or ""):
+        return "rate"
+    if code == 11128:
+        return "block"
+    if status in (401, 403):
+        return "auth"
+    if status >= 500:
+        return "server"
+    return None
+
+
+def candidates(accounts: list[dict]) -> list[dict]:
+    now = time.time()
+    with _lock:
+        ready = [a for a in accounts if _bench.get(a["name"], (0, ""))[0] <= now]
+    return ready or sorted(accounts, key=lambda a: _bench.get(a["name"], (0, ""))[0])  # all benched: soonest first
+
+
+def bench(name: str, why: str) -> None:
+    with _lock:
+        _bench[name] = (time.time() + COOLDOWN[why], why)
+    log(f"bench {name}: {why} for {COOLDOWN[why]}s")
+
+
+def assemble(lines) -> dict:
+    """One chat.completion dict from SSE lines of a chat/completions stream."""
+    text, reasoning, calls = [], [], {}
+    finish = usage = model = ident = None
+    for line in lines:
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            chunk = json.loads(data)
+        except ValueError:
+            continue
+        model, ident = chunk.get("model") or model, chunk.get("id") or ident
+        usage = chunk.get("usage") or usage
+        for choice in chunk.get("choices") or ():
+            finish = choice.get("finish_reason") or finish
+            delta = choice.get("delta") or {}
+            text.append(delta.get("content") or "")
+            reasoning.append(delta.get("reasoning_content") or "")
+            for tc in delta.get("tool_calls") or ():
+                slot = calls.setdefault(tc.get("index") or 0, {"id": None, "name": "", "arguments": ""})
+                slot["id"] = tc.get("id") or slot["id"]
+                fn = tc.get("function") or {}
+                slot["name"] += fn.get("name") or ""
+                slot["arguments"] += fn.get("arguments") or ""
+    message = {"role": "assistant", "content": "".join(text) or None}
+    if any(reasoning):
+        message["reasoning_content"] = "".join(reasoning)
+    if calls:
+        message["tool_calls"] = [{"id": c["id"] or f"call_{i}", "type": "function",
+                                  "function": {"name": c["name"], "arguments": c["arguments"]}}
+                                 for i, c in sorted(calls.items())]
+    return {"id": ident, "object": "chat.completion", "created": int(time.time()), "model": model,
+            "choices": [{"index": 0, "message": message,
+                         "finish_reason": finish or ("tool_calls" if calls else "stop")}],
+            "usage": usage or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+
+
+def record_usage(name: str, model: str, usage: dict, effort: str | None = None) -> None:
+    row = {"ts": int(time.time()), "account": name, "model": model, "effort": effort,
+           **{k: usage.get(k) for k in ("prompt_tokens", "prompt_cache_hit_tokens", "completion_tokens",
+                                       "completion_thinking_tokens", "credit")}}
+    try:
+        with open(os.path.join(HOME, "usage.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"  # stream until close; no chunked framing to get wrong
+    server_version = "wb-pool"
+
+    def log_message(self, fmt, *args):  # quiet default access log
+        pass
+
+    def _json(self, status: int, obj) -> None:
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _authorized(self) -> bool:
+        raw = self.headers.get("Authorization") or self.headers.get("x-api-key") or ""
+        supplied = raw[7:] if raw.startswith("Bearer ") else raw
+        return hmac.compare_digest(supplied.encode(), self.server.key.encode())
+
+    def do_GET(self):
+        if not self._authorized():
+            return self._json(401, {"error": "invalid pool key"})
+        if self.path.rstrip("/").endswith("/models"):
+            return self._json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in MODELS]})
+        if self.path.rstrip("/") == "/health":
+            now, out = time.time(), []
+            for a in load_config()["accounts"]:
+                s = session_for(a)
+                until, why = _bench.get(a["name"], (0, ""))
+                out.append({"name": a["name"], "signed_in": bool(s),
+                            "token_expires": time.strftime("%Y-%m-%d %H:%M", time.localtime(s["exp"])) if s else None,
+                            "benched": why if until > now else None, "benched_for_s": max(0, int(until - now))})
+            return self._json(200, {"accounts": out})
+        self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._json(401, {"error": "invalid pool key"})
+        if not self.path.rstrip("/").endswith("/chat/completions"):
+            return self._json(404, {"error": "not found"})
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            return self._json(413 if length > MAX_BODY else 400, {"error": "bad body length"})
+        body = self.rfile.read(length)
+        wants_stream = True
+        self.effort = None
+        try:
+            payload = json.loads(body)
+            model = str(payload.get("model") or "")
+            nested = payload.pop("reasoning", None)  # OpenRouter-style {"effort": ...}: the gateway reads only
+            if isinstance(nested, dict) and nested.get("effort") and not payload.get("reasoning_effort"):
+                payload["reasoning_effort"] = str(nested["effort"])  # top-level reasoning_effort
+            self.effort = payload.get("reasoning_effort")
+            if not payload.get("stream"):  # the gateway refuses non-streaming calls (11101): stream, then assemble
+                wants_stream = False
+                payload["stream"] = True
+                payload["stream_options"] = {**(payload.get("stream_options") or {}), "include_usage": True}
+            body = json.dumps(payload).encode()
+        except (ValueError, AttributeError):
+            model = ""
+        accounts = load_config()["accounts"]
+        last = (502, b'{"error": "no WorkBuddy account available"}', "application/json")
+        for account in candidates(accounts):
+            s = session_for(account)
+            if not s:
+                bench(account["name"], "auth")
+                continue
+            headers = {"Authorization": "Bearer " + s["token"], "Content-Type": "application/json",
+                       "Accept": "text/event-stream", "Accept-Encoding": "identity", "X-Product": "personal"}
+            if s.get("sub"):
+                headers["X-User-Id"] = str(s["sub"])
+            conn = http.client.HTTPSConnection(UPSTREAM_HOST, timeout=600)
+            try:
+                conn.request("POST", UPSTREAM_PATH, body=body, headers=headers)
+                resp = conn.getresponse()
+            except OSError as exc:
+                conn.close()
+                bench(account["name"], "network")
+                last = (502, json.dumps({"error": f"upstream unreachable: {exc}"}).encode(), "application/json")
+                continue
+            if resp.status >= 400:
+                text = resp.read()
+                conn.close()
+                why = classify(resp.status, text.decode("utf-8", "replace"))
+                last = (resp.status, text, resp.getheader("Content-Type") or "application/json")
+                if why:
+                    bench(account["name"], why)
+                    continue
+                break  # the request itself is wrong: same answer from every account
+            if wants_stream:
+                self._relay(account["name"], model, resp, conn)
+            else:
+                self._assemble(account["name"], model, resp, conn)
+            return
+        status, text, ctype = last
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def _assemble(self, name: str, model: str, resp, conn) -> None:
+        """Read the whole stream and answer with one chat.completion (for non-streaming callers)."""
+        try:
+            raw = resp.read()
+        finally:
+            conn.close()
+        completion = assemble(raw.decode("utf-8", "replace").splitlines())
+        if completion.get("usage"):
+            record_usage(name, model, completion["usage"], self.effort)
+        self._json(200, completion)
+
+    def _relay(self, name: str, model: str, resp, conn) -> None:
+        self.send_response(resp.status)
+        self.send_header("Content-Type", resp.getheader("Content-Type") or "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-WorkBuddy-Account", name)
+        self.end_headers()
+        tail = b""
+        usage = None
+        try:
+            while True:
+                chunk = resp.read1(65536) if hasattr(resp, "read1") else resp.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                tail = (tail + chunk)[-16384:]
+                if b'"usage"' in chunk or b'"usage"' in tail:
+                    for line in tail.split(b"\n"):
+                        if line.startswith(b"data:") and b'"usage"' in line:
+                            try:
+                                u = json.loads(line[5:]).get("usage")
+                                if u:
+                                    usage = u
+                            except ValueError:
+                                pass
+        except (BrokenPipeError, ConnectionResetError):
+            log(f"{name}: client went away, closing upstream")  # stop generation (and billing) upstream
+        finally:
+            conn.close()
+        if usage:
+            record_usage(name, model, usage, self.effort)
+
+
+def main() -> None:
+    cfg = load_config()
+    host, port = cfg.get("listen", "127.0.0.1:8795").rsplit(":", 1)
+    with open(os.path.join(HOME, "key"), encoding="utf-8") as f:
+        key = f.read().strip()
+    server = ThreadingHTTPServer((host, int(port)), Handler)
+    server.key = key
+    server.daemon_threads = True
+    log(f"wb-pool on {host}:{port}, accounts: {', '.join(a['name'] for a in cfg['accounts'])}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

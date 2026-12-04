@@ -1,0 +1,28 @@
+# Hermes approvals.deny globs (one per line), written by bootstrap.ps1. Lines starting with # are ignored.
+*rm -rf / *
+*rm -rf /
+*rm -rf ~
+*rm -rf ~/
+*rm -rf /c/
+*rm -rf /d/
+*format-volume*
+*clear-disk*
+*diskpart*
+*format c:*
+*format d:*
+*vssadmin delete*
+*wbadmin delete*
+*cipher /w*
+*bcdedit*
+*disablerealtimemonitoring*
+*add-mppreference*exclusion*
+*git push --force*
+*git push -f *
+*git push * -f
+*git push * --force*
+*git push*+*:*
+*| iex*
+*|iex*
+*curl * | sh*
+*curl * | bash*
+*wget * | sh*

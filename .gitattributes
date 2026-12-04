@@ -1,0 +1,4 @@
+*.patch -text
+settings/* text eol=lf
+*.sh text eol=lf
+pool/*.py text eol=lf

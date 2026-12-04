@@ -1,0 +1,15 @@
+name: agy-vision
+manifest_version: 2
+version: 0.1.0
+kind: model-provider
+description: "Image understanding on your Google Antigravity plan: sends vision_analyze images to Gemini through `agy acp` (the antigravity-oauth text bridge drops images). Meant as auxiliary.vision, not as a chat model."
+author: WaziXuan
+license: Proprietary
+platforms:
+  - windows
+  - linux
+  - macos
+requires_hermes: ">=0.23.5"
+external_dependencies:
+  - command: agy
+capabilities: []

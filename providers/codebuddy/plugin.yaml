@@ -1,0 +1,15 @@
+name: codebuddy
+manifest_version: 2
+version: 0.1.1
+kind: model-provider
+description: "CodeBuddy CLI (Tencent) as a Hermes model provider over ACP: DeepSeek V4.1 Flash and the rest of your CodeBuddy plan, signed in by the CodeBuddy CLI itself. Hermes keeps tools and approvals."
+author: WaziXuan
+license: Proprietary
+platforms:
+  - windows
+  - linux
+  - macos
+requires_hermes: ">=0.23.5"
+external_dependencies:
+  - command: codebuddy
+capabilities: []

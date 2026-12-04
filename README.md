@@ -1,0 +1,96 @@
+# hermes-kit
+
+Optional add-ons for [Hermes Agent](https://github.com/NousResearch/hermes-agent) on Windows (tested on the
+Microsoft Store build, 0.23.5+). Install it and you get one thing right away, the **approval guard**. Every
+other part does nothing until you set it up: a provider stays idle without your sign-in, a setting is off by
+default, and `bootstrap.ps1` only wires up tools it finds on your PC or switches you pass.
+
+## Install
+
+```powershell
+hermes plugins install WaziXuan/hermes-kit --enable
+& "$env:LOCALAPPDATA\hermes\plugins\hermes-kit\bootstrap.ps1"
+hermes -p default gateway stop    # the desktop app starts a fresh gateway with the plugin loaded
+```
+
+Rerun `bootstrap.ps1` after you install something it can use (CodeBuddy CLI, the antigravity-oauth plugin, the
+session-finder skill) and after `hermes plugins update hermes-kit`.
+
+Restart the gateway, not just the app: Desktop chats run in the gateway process, which keeps the old plugin code
+loaded. From a terminal, `gateway start` offers to install a login service that is broken on the Store build:
+set `$env:HERMES_GATEWAY_INSTALL_START_ON_LOGIN = '0'` first or answer n.
+
+## Settings
+
+Desktop → Plugins → hermes-kit (or `hermes plugins config hermes-kit`).
+
+| Setting | Default | What it does |
+|---|---|---|
+| Ask before package installs / downloads / startup changes / pushing / sending email | on | Hermes' approval dialog before those commands and MCP send tools run |
+| Use my live Chrome for browser tools | off | browser tools work in your own Chrome, with your sign-ins (turn on `chrome://inspect/#remote-debugging`) |
+| Let subagents run on a model I name | on | "use DeepSeek for this" → that subagent runs on DeepSeek (needs bootstrap) |
+| Show CodeBuddy credits | on | credit chip in the status bar (only with the CodeBuddy provider) |
+| WorkBuddy pool URL / WorkBuddy key | empty | see WorkBuddy below; the key is stored in Hermes `.env`, not `config.yaml` |
+| Keep agy up to date | off | see Antigravity below |
+
+## Parts
+
+**Approval guard** (`guard.py`): a `pre_tool_call` hook. Package installs, downloads, persistence (scheduled
+tasks, services, Run keys, Startup folder, cron), `git push` and publishing, and any MCP send/reply/forward tool
+go to Hermes' approval dialog. The agent cannot approve itself. `bootstrap.ps1 -SmartApprovals` also turns on
+Hermes' smart approval mode with `settings/smart_policy.md` (or your own `-PolicyFile`), the deny globs in
+`settings/approvals-deny.txt`, and a cheap guardian model (DeepSeek V4.1 Flash on WorkBuddy/CodeBuddy,
+or Gemini on Antigravity).
+
+**Subagent model picker** (`delegation_backend.py`, `model_pick.py`): `delegate_task` gets `subagent_model` /
+`subagent_effort` parameters, matched against the providers you are signed in to.
+
+**CodeBuddy CLI provider** (`providers/codebuddy`): Hermes runs on your CodeBuddy plan through the
+[CodeBuddy CLI](https://www.codebuddy.cn/) (`codebuddy --acp`). Sign in once with `codebuddy` in a terminal,
+then rerun bootstrap: it syncs each model's real effort levels into Hermes and adds the credits chip.
+
+**WorkBuddy provider** (`providers/workbuddy`) and **account pool** (`pool/`): the same plan over plain HTTP
+(native tool calls, prompt caching: a cached prompt costs about 1/30). ⚠ This uses WorkBuddy's internal
+gateway with a sign-in token, not a public API. It may break or be against the service's terms, and the
+risk to your account is yours. Use only your own accounts and never share a pool or its key with others.
+Two ways to use it:
+- Pool: run `pool/install.sh <ip:port>` on an always-on Linux machine that has the CodeBuddy CLI signed in
+  (systemd --user). It keeps each account's token fresh, rotates accounts on rate limits / used-up credits and
+  logs usage. Put its URL and key (`~/wb-pool/key`) in the settings above, or pass `-WorkBuddyPool <url>`.
+- Direct: `hermes auth add workbuddy --type api-key --label <name>` with a sign-in token. Tokens expire after
+  ~30 days, and signing WorkBuddy desktop in to another account revokes the previous account's token.
+
+**agy-vision** (`providers/agy_vision`) and **Antigravity extras** (`antigravity/`): only when you have
+installed the third-party `antigravity-oauth` plugin (`npx hermes-antigravity-oauth`, then
+`hermes auth add antigravity-oauth`). ⚠ Same warning as WorkBuddy: it uses Google Antigravity outside its own
+app. Bootstrap then copies `agy.exe` where the Store build can run it, sets the environment fixes and installs
+two status-bar chips. `-AgySync` adds a hidden task that keeps that copy current (switch: "Keep agy up to date").
+
+**Image reading**: `vision_analyze` goes to Hy4 Flash on WorkBuddy (about 4 s and 0.04 credits per image)
+with Gemini via agy-vision as fallback, or to agy-vision alone. Bootstrap sets this only when one of them
+is set up.
+
+**Live Chrome** (`chrome_cdp.py`): with the setting on, browser tools attach to the Chrome you are using
+(it follows `DevToolsActivePort`; Chrome asks "Allow remote debugging?" on each connect).
+
+**session-finder MCP** (`servers/session_finder_stdio.py`): wired in when the
+[session-finder](https://github.com/WaziXuan/session-finder) skill (with its `.venv`) is installed.
+
+**Smaller fixes**: `-FakeIpRange 198.18.0.0/15` for a TUN proxy in fake-IP mode (Hermes' URL guard otherwise
+blocks every public site); the Windows `fcntl` fix for the Hermex iPhone app's `hermex-push` plugin;
+`-WebappUrl <https url>` for the gateway webapp behind your own tunnel; `-Autostart` starts the gateway and
+app minimized at logon.
+
+## Your own add-on
+
+Keep personal things (your MCP servers, policy, SOUL.md text, hosts) in a private plugin of your own that
+declares `requires_plugins: [hermes-kit]`. Its bootstrap can call this one with your switches and then add the
+rest. hermes-kit never needs to know about it.
+
+## Update / develop
+
+```powershell
+hermes plugins update hermes-kit
+python -m unittest discover -s tests
+hermes plugins validate .
+```

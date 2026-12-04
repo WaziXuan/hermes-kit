@@ -1,0 +1,69 @@
+name: hermes-kit
+version: 1.0.0
+description: "Optional add-ons for Hermes Agent on Windows: human approval before installs, downloads, startup changes, pushes and sending mail; subagents on a model you name; CodeBuddy CLI, WorkBuddy and agy-vision model providers; live-Chrome browser tools; session-finder MCP; logon autostart. Everything except the approval guard is off until you set it up."
+manifest_version: 2
+kind: standalone
+author: WaziXuan
+license: MIT
+platforms:
+  - windows
+requires_hermes: ">=0.23.5"
+provides_hooks:
+  - pre_tool_call
+capabilities: []
+config_schema:
+  guard_installs:
+    type: bool
+    default: true
+    label: "Ask before package installs"
+    description: 'pip / uv / npm / pnpm / yarn / bun / npx -y / winget / choco / scoop / cargo / go install, Install-Module, msiexec, apt, brew run only after you approve.'
+  guard_downloads:
+    type: bool
+    default: true
+    label: "Ask before downloads"
+    description: 'curl -o, wget, Invoke-WebRequest -OutFile, BITS, huggingface-cli / hf download, git lfs pull.'
+  guard_persistence:
+    type: bool
+    default: true
+    label: "Ask before startup / persistence changes"
+    description: 'Scheduled tasks, services, Run registry keys, the Startup folder, systemctl enable, crontab.'
+  guard_publish:
+    type: bool
+    default: true
+    label: "Ask before pushing or publishing"
+    description: 'git push, gh pr / issue / release / repo create-edit-delete-merge, npm publish, twine upload.'
+  guard_mail:
+    type: bool
+    default: true
+    label: "Ask before sending email"
+    description: 'Any MCP send / reply / forward tool (Gmail and others); shows the recipient and subject. Drafts and reads are never asked.'
+  live_chrome:
+    type: bool
+    default: false
+    label: "Use my live Chrome for browser tools"
+    description: 'Attach the browser tools to the Chrome you are using, with your sign-ins (chrome://inspect/#remote-debugging must be on; Chrome asks "Allow remote debugging?"). Off: Hermes uses its own browser.'
+  subagent_models:
+    type: bool
+    default: true
+    label: "Let subagents run on a model I name"
+    description: 'Say "use DeepSeek / GLM / Gemini / Claude for this" and the delegated subagent runs on that model (matched against the providers you are signed in to). Off: every subagent uses the default model. Needs bootstrap.ps1; applies from the next new chat.'
+  codebuddy_credits:
+    type: bool
+    default: true
+    label: "Show CodeBuddy credits"
+    description: 'Only with the CodeBuddy provider: look up your credit balance (workbuddy.cn billing, with your CodeBuddy CLI sign-in) for the status-bar chip and /usage. Costs no credits.'
+  workbuddy_pool_url:
+    type: str
+    default: ""
+    label: "WorkBuddy pool URL"
+    description: 'Only with the WorkBuddy provider (unofficial API, see README): your own account pool (pool/wb_pool.py), e.g. http://100.64.0.5:8795/v2. Empty: straight to the WorkBuddy gateway.'
+  workbuddy_api_key:
+    type: secret
+    env: WORKBUDDY_API_KEY
+    label: "WorkBuddy key"
+    description: 'Your pool key (or a WorkBuddy sign-in token). Stored in Hermes .env, never in config.yaml. Restart the gateway after changing it.'
+  agy_sync:
+    type: bool
+    default: false
+    label: "Keep agy up to date"
+    description: 'Only with the Antigravity extras (unofficial, see README): at sign-in and every 6 hours a hidden task updates the agy that Hermes runs (~\.local\bin\agy.exe). Log: %LOCALAPPDATA%\hermes\logs\agy-sync.log'
