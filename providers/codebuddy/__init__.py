@@ -317,42 +317,12 @@ class CodeBuddyProfile(ProviderProfile):
         return tuple(efforts) if efforts else cb_util.EFFORT_LADDER
 
     def fetch_account_usage(self, *, base_url: str | None = None, api_key: str | None = None):
-        """CodeBuddy credits as usage windows (model picker, /usage, Desktop status bar).
-
-        Window "Credits <remain>/<total>" (scope account) is the whole balance; one window per package that
-        still has credits, label "pkg|<name>|<left>/<size>|<expires>" (scope model: Hermes accepts only account or
-        model, and model never marks the account exhausted), for the codebuddy-usage Desktop chip. The wire carries only label/percent/reset."""
-        from datetime import datetime, timezone
-
-        from agent.account_usage import AccountUsageSnapshot, AccountUsageWindow
-
-        if not _kit_setting("codebuddy_credits"):
-            return AccountUsageSnapshot(provider=self.name, source="workbuddy_billing",
-                                        fetched_at=datetime.now(timezone.utc),
-                                        unavailable_reason="Credits lookup is off (hermes-kit setting codebuddy_credits)")
+        """CodeBuddy credits as usage windows; see cb_credits.usage_snapshot."""
         try:
             from . import cb_credits
         except ImportError:
             import cb_credits  # type: ignore[no-redef]
-        data = cb_credits.fetch()
-        if data is None:
-            return AccountUsageSnapshot(provider=self.name, source="workbuddy_billing",
-                                        fetched_at=datetime.now(timezone.utc),
-                                        unavailable_reason="No CodeBuddy sign-in found (run `codebuddy` once to sign in, "
-                                                           "or set CODEBUDDY_ACCESS_TOKEN)")
-        remain, total = data["remain"], data["total"]
-        used = 100.0 * (1 - remain / total) if total > 0 else 100.0
-        windows = [AccountUsageWindow(label=f"Credits {remain:.2f}/{total:g}", used_percent=max(0.0, min(100.0, used)))]
-        for p in data["packages"]:
-            if p["left"] <= 0:
-                continue
-            pct = 100.0 * (1 - p["left"] / p["size"]) if p["size"] > 0 else 0.0
-            windows.append(AccountUsageWindow(
-                label=f"pkg|{p['name']}|{p['left']:.2f}/{p['size']:g}|{p['expires']}",
-                used_percent=max(0.0, min(100.0, pct)), scope="model"))
-        return AccountUsageSnapshot(provider=self.name, source="workbuddy_billing", title="CodeBuddy credits",
-                                    fetched_at=datetime.now(timezone.utc), windows=tuple(windows),
-                                    details=(f"{remain:.2f} / {total:g} credits left",))
+        return cb_credits.usage_snapshot(self.name, _kit_setting("codebuddy_credits"))
 
     def build_api_kwargs_extras(self, *, reasoning_config: dict | None = None, session_id: str | None = None,
                                 **context: Any) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -390,4 +360,7 @@ codebuddy_profile = CodeBuddyProfile(
     supports_vision=False,
 )
 
-register_provider(codebuddy_profile)
+# hermes-kit setting codebuddy_cli (Desktop -> Plugins -> hermes-kit): off hides the CLI provider; the WorkBuddy
+# provider then shows the credits instead
+if _kit_setting("codebuddy_cli"):
+    register_provider(codebuddy_profile)

@@ -37,6 +37,33 @@ def _pool_url() -> str:
     return str(value).strip().rstrip("/") if isinstance(value, str) else ""
 
 
+def _kit_flag(key: str, default: bool = True) -> bool:
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        value = ((((load_config_readonly() or {}).get("plugins") or {}).get("entries") or {})
+                 .get("hermes-kit") or {}).get("settings", {}).get(key, default)
+    except Exception:
+        return default
+    return value if isinstance(value, bool) else default
+
+
+def _cb_credits():
+    """providers/codebuddy/cb_credits.py of the same hermes-kit checkout (this folder is linked into Hermes)."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "codebuddy" / "cb_credits.py"
+    try:
+        spec = importlib.util.spec_from_file_location("hermes_kit_cb_credits", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        logger.debug("workbuddy: no CodeBuddy credits module at %s: %s", path, exc)
+        return None
+
+
 class _AsyncWorkBuddy:
     """Async facade for Hermes' auxiliary path, over the sync client (keeps the streaming fix below)."""
 
@@ -134,6 +161,13 @@ class WorkBuddyProfile(ProviderProfile):
         entry = wb_util.load_models().get(str(model or "").strip())
         efforts = entry.get("efforts") if isinstance(entry, dict) else None
         return tuple(efforts) if efforts else wb_util.EFFORT_LADDER
+
+    def fetch_account_usage(self, *, base_url: str | None = None, api_key: str | None = None):
+        """CodeBuddy credits (same plan), from the CodeBuddy provider's cb_credits next to this folder."""
+        credits = _cb_credits()
+        if credits is None:
+            return None
+        return credits.usage_snapshot(self.name, _kit_flag("codebuddy_credits"))
 
     def fetch_models(self, *, api_key: str | None = None, base_url: str | None = None,
                      timeout: float = 15.0) -> list[str] | None:

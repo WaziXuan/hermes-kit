@@ -172,3 +172,37 @@ def fetch(timeout: float = 10.0) -> dict | None:
     r.raise_for_status()
     accounts = (((r.json() or {}).get("data") or {}).get("Response") or {}).get("Data", {}).get("Accounts") or []
     return summarize(accounts)
+
+
+def usage_snapshot(provider: str, enabled: bool = True):
+    """Credits as Hermes usage windows (model picker, /usage, Desktop status bar), for the codebuddy and the
+    workbuddy provider alike (same plan). Window "Credits <remain>/<total>" (scope account) is the whole balance;
+    one window per package that still has credits, label "pkg|<name>|<left>/<size>|<expires>" (scope model:
+    Hermes accepts only account or model, and model never marks the account exhausted), for the codebuddy-usage
+    Desktop chip. The wire carries only label/percent/reset."""
+    from datetime import datetime, timezone
+
+    from agent.account_usage import AccountUsageSnapshot, AccountUsageWindow
+
+    now = datetime.now(timezone.utc)
+    if not enabled:
+        return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", fetched_at=now,
+                                    unavailable_reason="Credits lookup is off (hermes-kit setting codebuddy_credits)")
+    data = fetch()
+    if data is None:
+        return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", fetched_at=now,
+                                    unavailable_reason="No CodeBuddy sign-in found (run `codebuddy` once to sign in, "
+                                                       "or set CODEBUDDY_ACCESS_TOKEN)")
+    remain, total = data["remain"], data["total"]
+    used = 100.0 * (1 - remain / total) if total > 0 else 100.0
+    windows = [AccountUsageWindow(label=f"Credits {remain:.2f}/{total:g}", used_percent=max(0.0, min(100.0, used)))]
+    for pkg in data["packages"]:
+        if pkg["left"] <= 0:
+            continue
+        pct = 100.0 * (1 - pkg["left"] / pkg["size"]) if pkg["size"] > 0 else 0.0
+        windows.append(AccountUsageWindow(
+            label=f"pkg|{pkg['name']}|{pkg['left']:.2f}/{pkg['size']:g}|{pkg['expires']}",
+            used_percent=max(0.0, min(100.0, pct)), scope="model"))
+    return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", title="CodeBuddy credits",
+                                fetched_at=now, windows=tuple(windows),
+                                details=(f"{remain:.2f} / {total:g} credits left",))

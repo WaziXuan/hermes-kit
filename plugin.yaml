@@ -47,11 +47,16 @@ config_schema:
     default: true
     label: "Let subagents run on a model I name"
     description: 'Say "use DeepSeek / GLM / Gemini / Claude for this" and the delegated subagent runs on that model (matched against the providers you are signed in to). Off: every subagent uses the default model. Needs bootstrap.ps1; applies from the next new chat.'
+  codebuddy_cli:
+    type: bool
+    default: true
+    label: "CodeBuddy CLI as a model provider"
+    description: "Offer the CodeBuddy CLI (codebuddy --acp) in the model picker. Turn off if you use the WorkBuddy provider; the credits chip then follows WorkBuddy. Applies after a gateway restart."
   codebuddy_credits:
     type: bool
     default: true
     label: "Show CodeBuddy credits"
-    description: 'Only with the CodeBuddy provider: look up your credit balance (workbuddy.cn billing, with your CodeBuddy CLI sign-in) for the status-bar chip and /usage. Costs no credits.'
+    description: 'Look up your CodeBuddy credit balance (workbuddy.cn billing, with your CodeBuddy CLI sign-in) for the status-bar chip and /usage. Costs no credits.'
   workbuddy_pool_url:
     type: str
     default: ""

@@ -97,7 +97,8 @@ function Bolt() {
 function Chip() {
   const t = usePluginI18n(ID)
   const q = useUsage()
-  const row = ((q.data && q.data.providers) || []).find(r => r.slug === 'codebuddy')
+  const rows = (q.data && q.data.providers) || []
+  const row = rows.find(r => r.slug === 'codebuddy') || rows.find(r => r.slug === 'workbuddy')
   const { remain, total, packages } = parse(windowsOf(row))
   const pctLeft = remain != null && total ? (remain / total) * 100 : null
 
