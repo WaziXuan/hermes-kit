@@ -51,7 +51,7 @@ config_schema:
     type: bool
     default: true
     label: "CodeBuddy CLI as a model provider"
-    description: "Offer the CodeBuddy CLI (codebuddy --acp) in the model picker. Turn off if you use the WorkBuddy provider; the credits chip then follows WorkBuddy. Applies after a gateway restart."
+    description: "Offer the CodeBuddy CLI (codebuddy --acp) in the model picker. Turn off if you use the WorkBuddy provider; the credits chip then follows WorkBuddy. Rerun bootstrap.ps1 and restart the gateway to apply (bootstrap also hides or shows its model-picker row)."
   codebuddy_credits:
     type: bool
     default: true

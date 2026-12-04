@@ -47,7 +47,7 @@ $env:HERMES_GATEWAY_INSTALL_START_ON_LOGIN='0'; hermes -p default gateway stop
 | 浏览器工具用你自己的 Chrome（带你的登录状态） | 设置里打开 "Use my live Chrome"，再在 Chrome 打开 `chrome://inspect/#remote-debugging` |
 | 让子代理用指定模型（"这个用 DeepSeek 做"） | 默认已开（bootstrap 会设置） |
 | CodeBuddy 套餐当模型用 | 安装 CodeBuddy CLI，在终端运行一次 `codebuddy` 登录，再跑一遍 bootstrap |
-| 已经用 WorkBuddy（HTTP），不想在模型列表里看到 CLI | 设置里关掉 "CodeBuddy CLI as a model provider"，重启 gateway；积分小部件会改跟 WorkBuddy |
+| 已经用 WorkBuddy（HTTP），不想在模型列表里看到 CLI | 设置里关掉 "CodeBuddy CLI as a model provider"，重跑 bootstrap 再重启 gateway；积分小部件会改跟 WorkBuddy。想恢复就打开它，同样重跑 bootstrap |
 | 在 Hermes 里查历史会话和子代理 | 运行 [Session Finder](https://github.com/WaziXuan/session-finder) 的 Windows 安装器，再跑一遍 bootstrap。用 `hermes mcp test session-finder` 验证 |
 | 智能审批（低风险的自动放行，高风险的拦下或问你） | `bootstrap.ps1 -SmartApprovals` |
 | 开机自动启动 Hermes（最小化） | `bootstrap.ps1 -Autostart` |

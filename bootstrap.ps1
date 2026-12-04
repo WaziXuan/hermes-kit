@@ -113,6 +113,14 @@ if ($hasCb) {
     Write-Host "CodeBuddy CLI not found (optional) -> install it, sign in once with: codebuddy, then rerun"
 }
 
+# 3a. setting codebuddy_cli off: also hide the providers.codebuddy block (effort lists synced above), or the
+#     picker keeps a "codebuddy" row; on: show it again
+$cliOff = [IO.File]::ReadAllText($cfg) -match '(?m)^\s+codebuddy_cli:\s*false\s*$'
+if ($cliOff -or [IO.File]::ReadAllText($cfg) -match '(?m)^  codebuddy:\s*$') {
+    Invoke-Hermes config set providers.codebuddy.enabled $(if ($cliOff) { 'false' } else { 'true' }) | Out-Null
+    if ($cliOff) { Write-Host "codebuddy: CLI provider off (setting codebuddy_cli), hidden from the model picker" }
+}
+
 # 3b. credit-rate badges in Desktop's model picker, from the WorkBuddy catalog the provider cached from your pool
 #     (the provider rewrites them on each catalog refresh)
 $wbCatalog = Join-Path $hhome 'cache\workbuddy-models.json'
