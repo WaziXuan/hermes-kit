@@ -13,7 +13,8 @@ hermes plugins install WaziXuan/hermes-kit --enable
 hermes -p default gateway stop    # the desktop app starts a fresh gateway with the plugin loaded
 ```
 
-Rerun `bootstrap.ps1` after you install something it can use (CodeBuddy CLI, the antigravity-oauth plugin, the
+Hermes' install scan flags the deny globs in `settings/approvals-deny.txt` (`rm -rf /`, `curl | sh`): they are
+patterns to block, not commands, so answer `y`. Rerun `bootstrap.ps1` after you install something it can use (CodeBuddy CLI, the antigravity-oauth plugin, the
 session-finder skill) and after `hermes plugins update hermes-kit`.
 
 Restart the gateway, not just the app: Desktop chats run in the gateway process, which keeps the old plugin code
@@ -43,7 +44,10 @@ Hermes' smart approval mode with `settings/smart_policy.md` (or your own `-Polic
 or Gemini on Antigravity).
 
 **Subagent model picker** (`delegation_backend.py`, `model_pick.py`): `delegate_task` gets `subagent_model` /
-`subagent_effort` parameters, matched against the providers you are signed in to.
+`subagent_effort` parameters, matched against the providers you are signed in to. No name = Hermes' default
+routing; `codebuddy:glm-5.3` or "deepseek on nous" pins a provider. Optional config under
+`delegation.backends.pick-model`: `aliases` (`{name: "provider:model"}`), `prefer` (provider order),
+`fallback_providers`. New parameters appear from the next new chat (`/new`).
 
 **CodeBuddy CLI provider** (`providers/codebuddy`): Hermes runs on your CodeBuddy plan through the
 [CodeBuddy CLI](https://www.codebuddy.cn/) (`codebuddy --acp`). Sign in once with `codebuddy` in a terminal,
