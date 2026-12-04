@@ -54,6 +54,7 @@ routing; `codebuddy:glm-5.3` or "deepseek on nous" pins a provider. Optional con
 **CodeBuddy CLI provider** (`providers/codebuddy`): Hermes runs on your CodeBuddy plan through the
 [CodeBuddy CLI](https://www.codebuddy.cn/) (`codebuddy --acp`). Sign in once with `codebuddy` in a terminal,
 then rerun bootstrap: it syncs each model's real effort levels into Hermes and adds the credits chip.
+Hermes reuses the ACP session for compatible follow-ups in the same chat. The connection closes after five idle minutes.
 
 **WorkBuddy provider** (`providers/workbuddy`) and **account pool** (`pool/`): the same plan over plain HTTP
 (native tool calls, prompt caching: a cached prompt costs about 1/30). ⚠ This uses WorkBuddy's internal
@@ -62,7 +63,8 @@ risk to your account is yours. Use only your own accounts and never share a pool
 Two ways to use it:
 - Pool: run `pool/install.sh <ip:port>` on an always-on Linux machine that has the CodeBuddy CLI signed in
   (systemd --user). It keeps each account's token fresh, rotates accounts on rate limits / used-up credits and
-  logs usage. Put its URL and key (`~/wb-pool/key`) in the settings above, or pass `-WorkBuddyPool <url>`.
+  logs usage. Hermes gets the model list and thinking levels from the pool's `/models` endpoint.
+  Put its URL and key (`~/wb-pool/key`) in the settings above, or pass `-WorkBuddyPool <url>`.
 - Direct: `hermes auth add workbuddy --type api-key --label <name>` with a sign-in token. Tokens expire after
   ~30 days, and signing WorkBuddy desktop in to another account revokes the previous account's token.
 
@@ -79,8 +81,10 @@ is set up.
 **Live Chrome** (`chrome_cdp.py`): with the setting on, browser tools attach to the Chrome you are using
 (it follows `DevToolsActivePort`; Chrome asks "Allow remote debugging?" on each connect).
 
-**session-finder MCP** (`servers/session_finder_stdio.py`): wired in when the
-[session-finder](https://github.com/WaziXuan/session-finder) skill (with its `.venv`) is installed.
+**Session Finder MCP** (`servers/session_finder_stdio.py`). Run the Windows installer from
+[Session Finder](https://github.com/WaziXuan/session-finder), then rerun `bootstrap.ps1`.
+The installer supports Windows machines with Hermes as their only agent client.
+Run `hermes mcp test session-finder` to check the connection.
 
 **Smaller fixes**: `-FakeIpRange 198.18.0.0/15` for a TUN proxy in fake-IP mode (Hermes' URL guard otherwise
 blocks every public site); the Windows `fcntl` fix for the Hermex iPhone app's `hermex-push` plugin;

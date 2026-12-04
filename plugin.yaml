@@ -1,5 +1,5 @@
 name: hermes-kit
-version: 1.0.0
+version: 1.1.0
 description: "Optional add-ons for Hermes Agent on Windows: human approval before installs, downloads, startup changes, pushes and sending mail; subagents on a model you name; CodeBuddy CLI, WorkBuddy and agy-vision model providers; live-Chrome browser tools; session-finder MCP; logon autostart. Everything except the approval guard is off until you set it up."
 manifest_version: 2
 kind: standalone

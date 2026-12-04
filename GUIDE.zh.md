@@ -47,6 +47,7 @@ $env:HERMES_GATEWAY_INSTALL_START_ON_LOGIN='0'; hermes -p default gateway stop
 | 浏览器工具用你自己的 Chrome（带你的登录状态） | 设置里打开 "Use my live Chrome"，再在 Chrome 打开 `chrome://inspect/#remote-debugging` |
 | 让子代理用指定模型（"这个用 DeepSeek 做"） | 默认已开（bootstrap 会设置） |
 | CodeBuddy 套餐当模型用 | 安装 CodeBuddy CLI，在终端运行一次 `codebuddy` 登录，再跑一遍 bootstrap |
+| 在 Hermes 里查历史会话和子代理 | 运行 [Session Finder](https://github.com/WaziXuan/session-finder) 的 Windows 安装器，再跑一遍 bootstrap。用 `hermes mcp test session-finder` 验证 |
 | 智能审批（低风险的自动放行，高风险的拦下或问你） | `bootstrap.ps1 -SmartApprovals` |
 | 开机自动启动 Hermes（最小化） | `bootstrap.ps1 -Autostart` |
 | 用 Clash 等 TUN 代理时网页工具打不开 | `bootstrap.ps1 -FakeIpRange 198.18.0.0/15` |
@@ -62,6 +63,8 @@ hermes plugins update hermes-kit
 & "$env:LOCALAPPDATA\hermes\plugins\hermes-kit\bootstrap.ps1"
 ```
 然后按上面的方法重启 gateway。
+
+如果更新命令提示 `no owned Git checkout`，用 `hermes plugins install WaziXuan/hermes-kit --force --enable` 重新安装，再跑 bootstrap。
 
 ## 出问题
 

@@ -117,12 +117,16 @@ if ($hasCb) {
 Set-HermesKeys delegation ([ordered]@{ backend = 'pick-model' })
 
 # 5. session-finder MCP (only when the session-finder skill with its venv is installed)
-$sf = @($env:SF_DIR, (Join-Path $HOME '.workbuddy\skills\session-finder'), (Join-Path $HOME '.claude\skills\session-finder')) |
-    Where-Object { $_ -and (Test-Path (Join-Path $_ '.venv\Scripts\python.exe')) -and (Test-Path (Join-Path $_ 'scripts\find_session.py')) } |
+$sfHomes = '.workbuddy', '.claude', '.codex', '.codebuddy', '.qoder-cn', '.hermes' |
+    ForEach-Object { Join-Path $HOME "$_\skills\session-finder" }
+$sf = (@($env:SF_DIR) + @($sfHomes)) |
+    Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ '.venv\Scripts\python.exe') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $_ 'scripts\find_session.py') -PathType Leaf) } |
     Select-Object -First 1
 if ($sf) {
     Invoke-Hermes config set mcp_servers.session-finder.command (Join-Path $sf '.venv\Scripts\python.exe') | Out-Null
-    Invoke-Hermes config set mcp_servers.session-finder.args "['$(Join-Path $plugin 'servers\session_finder_stdio.py')']" | Out-Null
+    $sfServer = (Join-Path $plugin 'servers\session_finder_stdio.py').Replace("'", "''")
+    Invoke-Hermes config set mcp_servers.session-finder.args "['$sfServer']" | Out-Null
     Invoke-Hermes config set mcp_servers.session-finder.env.SF_DIR $sf | Out-Null
     Invoke-Hermes config set mcp_servers.session-finder.timeout 200 | Out-Null
     Write-Host "session-finder MCP -> skill $sf"
