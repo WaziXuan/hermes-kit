@@ -180,15 +180,62 @@ def effort_for(reasoning_config: Any, offered: Iterable[str] | None) -> str | No
     return below[-1] if below else want
 
 
-def models_cache() -> Path:
+def _cache_dir() -> Path:
     home = os.getenv("HERMES_HOME") or str(Path(os.getenv("LOCALAPPDATA") or Path.home()) / "hermes")
-    return Path(home) / "cache" / "codebuddy-models.json"
+    return Path(home) / "cache"
+
+
+def models_cache() -> Path:
+    """This provider's own catalog, fetched from the pool's /models (the plan's real list)."""
+    return _cache_dir() / "workbuddy-models.json"
+
+
+def legacy_models_cache() -> Path:
+    """The CodeBuddy CLI provider's table: same plan, same models; used until the pool has answered once."""
+    return _cache_dir() / "codebuddy-models.json"
 
 
 def load_models(path: Path | None = None) -> dict[str, dict[str, Any]]:
-    """The CodeBuddy CLI provider's model table ({id: {efforts: [...]}}); same plan, same catalog."""
+    """``{id: {name, efforts, can_disable_thinking, supports_images, credits}}``: the pool's catalog, else the
+    CodeBuddy CLI provider's cache, else empty."""
+    for candidate in ([path] if path else [models_cache(), legacy_models_cache()]):
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data:
+            return data
+    return {}
+
+
+def catalog_table(payload: Any) -> dict[str, dict[str, Any]]:
+    """A pool ``/models`` answer as this provider's table; {} when it carries no catalog (plain id list)."""
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    table: dict[str, dict[str, Any]] = {}
+    for m in rows if isinstance(rows, list) else []:
+        if isinstance(m, dict) and m.get("id") and "efforts" in m:
+            table[str(m["id"])] = {k: m.get(k) for k in ("name", "efforts", "can_disable_thinking",
+                                                           "supports_images", "credits")}
+    return table
+
+
+def save_models(table: dict[str, dict[str, Any]], path: Path | None = None) -> bool:
+    if not table:
+        return False
+    target = path or models_cache()
     try:
-        data = json.loads((path or models_cache()).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(table, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(target)
+        return True
+    except OSError:
+        return False
+
+
+def models_stale(max_age_s: float = 6 * 3600, path: Path | None = None) -> bool:
+    try:
+        import time
+        return time.time() - (path or models_cache()).stat().st_mtime > max_age_s
+    except OSError:
+        return True

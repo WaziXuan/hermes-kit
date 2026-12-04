@@ -136,5 +136,26 @@ class ModelsTests(unittest.TestCase):
             self.assertEqual(wb.load_models(Path(d) / "missing.json"), {})
 
 
+class CatalogTableTests(unittest.TestCase):
+    def test_pool_catalog_becomes_table(self):
+        payload = {"object": "list", "data": [
+            {"id": "hy4flash", "name": "Hy4 flash", "efforts": ["high"], "can_disable_thinking": False,
+             "supports_images": True, "credits": "x0.03 credits"},
+            {"id": "plain", "object": "model"}]}
+        table = wb.catalog_table(payload)
+        self.assertEqual(list(table), ["hy4flash"])
+        self.assertEqual(table["hy4flash"]["efforts"], ["high"])
+        self.assertEqual(wb.catalog_table({"data": [{"id": "x", "object": "model"}]}), {})
+
+    def test_save_then_load_prefers_own_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "workbuddy-models.json"
+            self.assertTrue(wb.save_models({"glm-5.4": {"efforts": ["low"]}}, p))
+            self.assertEqual(wb.load_models(p)["glm-5.4"]["efforts"], ["low"])
+            self.assertFalse(wb.save_models({}, p))
+            self.assertFalse(wb.models_stale(path=p))
+            self.assertTrue(wb.models_stale(path=Path(d) / "missing.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,10 +9,14 @@ Desktop -> Plugins -> hermes-kit ("WorkBuddy key", stored in .env as WORKBUDDY_A
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from providers import register_provider
 from providers.base import ProviderProfile
+
+logger = logging.getLogger(__name__)
+_last_refresh = 0.0  # last background catalog refresh attempt
 
 try:
     from . import wb_util
@@ -102,6 +106,13 @@ class WorkBuddyProfile(ProviderProfile):
             except Exception:
                 pass
         kwargs.setdefault("max_retries", 0)  # Hermes' loop retries and rotates keys
+        global _last_refresh
+        import time
+        if wb_util.models_stale() and time.time() - _last_refresh > 600:  # fresh catalog, never blocking a request
+            import threading
+            _last_refresh = time.time()
+            threading.Thread(target=_refresh_catalog, args=(kwargs.get("api_key"), kwargs.get("base_url")),
+                             daemon=True, name="workbuddy-catalog").start()
         allowed = {"api_key", "base_url", "timeout", "max_retries", "http_client", "default_query", "organization",
                    "project", "websocket_base_url"}
         return OpenAI(default_headers=headers, **{k: v for k, v in kwargs.items() if k in allowed})
@@ -126,7 +137,25 @@ class WorkBuddyProfile(ProviderProfile):
 
     def fetch_models(self, *, api_key: str | None = None, base_url: str | None = None,
                      timeout: float = 15.0) -> list[str] | None:
+        _refresh_catalog(api_key, base_url, timeout)
         return list(wb_util.load_models()) or list(wb_util.FALLBACK_MODELS)
+
+
+def _refresh_catalog(api_key: str | None, base_url: str | None, timeout: float = 15.0) -> bool:
+    """Ask the pool for the plan's catalog (models, effort levels, image support, credit rates) and cache it.
+    Only a pool answers with a catalog; the gateway itself or a plain list leaves the cache as it was."""
+    url = (_pool_url() or str(base_url or "")).rstrip("/")
+    if not url or url.startswith(wb_util.DIRECT_URL) or not api_key:
+        return False
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(url + "/models", headers={"Authorization": f"Bearer {api_key}"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return wb_util.save_models(wb_util.catalog_table(json.loads(resp.read().decode("utf-8"))))
+    except Exception as exc:  # offline pool: keep the cached catalog
+        logger.debug("workbuddy: catalog refresh from %s failed: %s", url, exc)
+        return False
 
 
 def _classify(error: Any = None, *, status_code: int | None = None, error_code: Any = None, message: Any = "",

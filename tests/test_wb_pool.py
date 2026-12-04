@@ -1,5 +1,7 @@
 """Tests for pool/wb_pool.py's error classification (stdlib only)."""
 import importlib.util
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -43,6 +45,49 @@ class ClassifyTests(unittest.TestCase):
     def test_claims(self):
         self.assertEqual(wp.claims("x.eyJzdWIiOiJ1MSJ9.y"), {"sub": "u1"})
         self.assertEqual(wp.claims("garbage"), {})
+
+
+class CatalogTests(unittest.TestCase):
+    ITEMS = [
+        {"userId": "other", "data": {"agents": [{"name": "cli", "models": ["glm-5.4"]}], "models": [{"id": "glm-5.4"}]}},
+        {"userId": "u1", "data": {
+            "agents": [{"name": "cli", "models": ["hy4flash", "deepseek-v4.1-flash"]}],
+            "models": [
+                {"id": "deepseek-v4.1-flash", "credits": "x0.11 credits", "supportsImages": True,
+                 "reasoning": {"canDisableThinking": True, "supportedEfforts": ["low", "high", "max"]}},
+                {"id": "hy4flash", "reasoning": {"supportedEfforts": ["high"]}},
+                {"id": "kling-video-v3"},
+                {"id": "glm-5.2", "reasoning": {"effort": "medium"}},
+            ]}},
+    ]
+
+    def test_only_the_cli_agents_models_in_its_order(self):
+        got = wp.parse_catalog(self.ITEMS, "u1")
+        self.assertEqual([m["id"] for m in got], ["hy4flash", "deepseek-v4.1-flash"])
+        ds = got[1]
+        self.assertEqual(ds["efforts"], ["low", "high", "max"])
+        self.assertTrue(ds["can_disable_thinking"])
+        self.assertTrue(ds["supports_images"])
+        self.assertEqual(ds["credits"], "x0.11 credits")
+
+    def test_user_must_match(self):
+        self.assertEqual([m["id"] for m in wp.parse_catalog(self.ITEMS, "other")], ["glm-5.4"])
+        self.assertIsNone(wp.parse_catalog(self.ITEMS, "nobody"))
+        self.assertIsNone(wp.parse_catalog({"productFeatures": {}}, "u1"))
+
+    def test_single_effort_field(self):
+        self.assertEqual(wp.model_entry({"id": "glm-5.2", "reasoning": {"effort": "medium"}})["efforts"], ["medium"])
+
+    def test_catalog_lives_next_to_the_sign_in(self):
+        a = {"auth_dir": "/h/acc-b/home/.local/share/CodeBuddyExtension/Data/Public/auth"}
+        self.assertEqual(wp.catalog_glob(a).replace("\\", "/"), "/h/acc-b/home/.codebuddy/local_storage/*.info")
+        self.assertEqual(wp.catalog_glob({"auth_dir": "x", "catalog": "/c/*.info"}), "/c/*.info")
+
+    def test_catalog_for_reads_newest_file(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "a.info").write_text(json.dumps(self.ITEMS), encoding="utf-8")
+        got = wp.catalog_for({"auth_dir": "x", "catalog": str(d / "*.info")}, "u1")
+        self.assertEqual(got[0]["id"], "hy4flash")
 
 
 if __name__ == "__main__":

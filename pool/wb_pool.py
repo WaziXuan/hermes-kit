@@ -6,7 +6,8 @@ WorkBuddy desktop in/out elsewhere never revokes it). Every request reads the ac
 its auth file, so the CLI's refreshes are picked up without a restart.
 
   POST /v2/chat/completions   forwarded to copilot.tencent.com, streamed back as it arrives
-  GET  /v2/models             the configured model ids
+  GET  /v2/models             the models, effort levels, image support and credit rates the CLI's cached
+                              product config lists for the account in use (fixed list if none cached)
   GET  /health                accounts, cooldowns, token expiry (no secrets)
 
 Accounts are used one at a time (the gateway's prompt cache is per account); a rate limit (6004/429), used-up
@@ -87,6 +88,67 @@ def session_for(account: dict) -> dict | None:
         if best is None or exp > best["exp"]:
             best = {"token": token, "exp": exp, "sub": claims(token).get("sub"), "session": s}
     return best
+
+
+_AUTH_TAIL = os.path.join(".local", "share", "CodeBuddyExtension")
+
+
+def catalog_glob(account: dict) -> str:
+    """Where the CLI that keeps this account signed in caches its product config: the same HOME as the
+    sign-in (``<home>/.local/share/CodeBuddyExtension/...`` -> ``<home>/.codebuddy/local_storage``), or the
+    account's ``catalog`` setting."""
+    if account.get("catalog"):
+        return os.path.expanduser(account["catalog"])
+    auth = os.path.expanduser(account["auth_dir"]).replace("\\", "/")
+    tail = _AUTH_TAIL.replace("\\", "/")
+    home = auth.split("/" + tail)[0] if ("/" + tail) in auth else os.path.expanduser("~")
+    return os.path.join(home, ".codebuddy", "local_storage", "*.info")
+
+
+def model_entry(m: dict) -> dict:
+    """One model of the CLI's product config as an OpenAI-style model with CodeBuddy's extras."""
+    r = m.get("reasoning") if isinstance(m.get("reasoning"), dict) else {}
+    efforts = r.get("supportedEfforts") or ([r["effort"]] if r.get("effort") else [])
+    return {"id": m.get("id"), "object": "model", "owned_by": "workbuddy", "name": m.get("name") or m.get("id"),
+            "efforts": [str(e) for e in efforts],
+            "can_disable_thinking": bool(r.get("canDisableThinking") or m.get("canDisableThinking")),
+            "supports_images": bool(m.get("supportsImages")), "credits": m.get("credits")}
+
+
+def parse_catalog(items, user_id: str | None) -> list[dict] | None:
+    """The models the CLI agent offers this user, from one cached product-config file (a list of
+    ``{userId, data: {agents, models}}``); None when the file holds no catalog for that user."""
+    for it in items if isinstance(items, list) else [items]:
+        data = it.get("data") if isinstance(it, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            continue
+        if user_id and it.get("userId") and it.get("userId") != user_id:
+            continue
+        offered = next((a.get("models") for a in data.get("agents") or []
+                        if isinstance(a, dict) and a.get("name") == "cli" and a.get("models")), None)
+        models = [m for m in data["models"] if isinstance(m, dict) and m.get("id")]
+        if offered:
+            order = {mid: i for i, mid in enumerate(offered)}
+            models = sorted((m for m in models if m["id"] in order), key=lambda m: order[m["id"]])
+        return [model_entry(m) for m in models]
+    return None
+
+
+def catalog_for(account: dict, user_id: str | None) -> list[dict] | None:
+    """Newest cached catalog for this account's user (the CLI refreshes it on every start)."""
+    best = None
+    for path in glob.glob(catalog_glob(account)):
+        try:
+            mtime = os.path.getmtime(path)
+            if best and mtime <= best[0]:
+                continue
+            with open(path, encoding="utf-8") as f:
+                found = parse_catalog(json.load(f), user_id)
+        except (OSError, ValueError):
+            continue
+        if found:
+            best = (mtime, found)
+    return best[1] if best else None
 
 
 def classify(status: int, text: str) -> str | None:
@@ -194,6 +256,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._json(401, {"error": "invalid pool key"})
         if self.path.rstrip("/").endswith("/models"):
+            # the catalog of the account requests go to first (catalogs differ per account), else the fixed list
+            for a in candidates(load_config()["accounts"]):
+                sess = session_for(a)
+                found = catalog_for(a, sess and sess.get("sub"))
+                if found:
+                    return self._json(200, {"object": "list", "account": a["name"], "data": found})
             return self._json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in MODELS]})
         if self.path.rstrip("/") == "/health":
             now, out = time.time(), []
