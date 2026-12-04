@@ -54,7 +54,7 @@ routing; `codebuddy:glm-5.3` or "deepseek on nous" pins a provider. Optional con
 **CodeBuddy CLI provider** (`providers/codebuddy`): Hermes runs on your CodeBuddy plan through the
 [CodeBuddy CLI](https://www.codebuddy.cn/) (`codebuddy --acp`). Sign in once with `codebuddy` in a terminal,
 then rerun bootstrap: it syncs each model's real effort levels into Hermes and adds the credits chip.
-Hermes reuses the ACP session for compatible follow-ups in the same chat. The connection closes after five idle minutes.
+Hermes reuses the ACP session for compatible follow-ups in the same chat. Each chat and subagent keeps its own session, so several can run side by side. A session closes after five idle minutes, and at most six idle CodeBuddy processes stay open.
 
 **WorkBuddy provider** (`providers/workbuddy`) and **account pool** (`pool/`): the same plan over plain HTTP
 (native tool calls, prompt caching: a cached prompt costs about 1/30). ⚠ This uses WorkBuddy's internal

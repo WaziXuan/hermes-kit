@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import partial
 from threading import Lock, Timer
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _ARGS = ("--acp", "--tools", "", "--strict-mcp-config", "--no-session-persistence")
 _ACP_IDLE_SECONDS = 300
+_ACP_MAX_IDLE = 6  # idle CodeBuddy processes kept open across all conversations
 _CONTINUE = "Continue the conversation from the latest user request or tool result."
 
 
@@ -52,6 +54,55 @@ class _Conversation:
             return None
         additions = "\n\n".join(block for block in history[start + 1:] if block)
         return f"{additions}\n\n{_CONTINUE}" if additions else None
+
+
+class _IdlePool:
+    """Idle ACP sessions, one per Hermes conversation (subagents have their own), shared by every client.
+    Each closes after _ACP_IDLE_SECONDS; past _ACP_MAX_IDLE open CLI processes the least recently used goes."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._items: OrderedDict[tuple[int, str], tuple[Any, _Conversation, Timer]] = OrderedDict()
+
+    def take(self, owner: Any, conversation: str, expected: _Conversation | None = None) -> _Conversation | None:
+        with self._lock:
+            item = self._items.get((id(owner), conversation))
+            if item is None or (expected is not None and item[1] is not expected):
+                return None
+            del self._items[(id(owner), conversation)]
+        item[2].cancel()
+        return item[1]
+
+    def put(self, owner: Any, conversation: str, state: _Conversation) -> None:
+        timer = Timer(_ACP_IDLE_SECONDS, self._expire, args=(owner, conversation, state))
+        timer.daemon = True
+        evicted = []
+        with self._lock:
+            old = self._items.pop((id(owner), conversation), None)
+            if old:
+                evicted.append(old)
+            self._items[(id(owner), conversation)] = (owner, state, timer)
+            while len(self._items) > max(1, _ACP_MAX_IDLE):
+                evicted.append(self._items.popitem(last=False)[1])
+        timer.start()
+        for _, idle, idle_timer in evicted:
+            idle_timer.cancel()
+            idle.connection.close()
+
+    def _expire(self, owner: Any, conversation: str, expected: _Conversation) -> None:
+        if idle := self.take(owner, conversation, expected):
+            idle.connection.close()
+
+    def drop_owner(self, owner: Any) -> list[_Conversation]:
+        with self._lock:
+            keys = [key for key, item in self._items.items() if item[0] is owner]
+            items = [self._items.pop(key) for key in keys]
+        for item in items:
+            item[2].cancel()
+        return [item[1] for item in items]
+
+
+_POOL = _IdlePool()
 
 
 def _kit_setting(key: str, default: bool = True) -> bool:
@@ -101,34 +152,15 @@ class CodeBuddyClient(ACPClient):
         if lead:  # npm shim -> node <script>; the --acp probe would run `node --help`, so vouch for it
             self._acp_command, self._acp_args = exe, lead + [a for a in self._acp_args if a not in lead]
             _acp._ACP_PROBE_CACHE[exe] = True
-        self._turn_lock = Lock()
-        self._idle_lock = Lock()
-        self._idle: _Conversation | None = None
-        self._idle_timer: Timer | None = None
+        self._locks_guard = Lock()
+        self._turn_locks: dict[str, Lock] = {}
 
-    def _take_idle(self, expected: _Conversation | None = None) -> _Conversation | None:
-        with self._idle_lock:
-            if expected is not None and self._idle is not expected:
-                return None
-            idle, self._idle = self._idle, None
-            if self._idle_timer is not None:
-                self._idle_timer.cancel()
-                self._idle_timer = None
-            return idle
-
-    def _expire(self, expected: _Conversation) -> None:
-        if idle := self._take_idle(expected):
-            idle.connection.close()
-
-    def _retain(self, state: _Conversation) -> None:
-        with self._idle_lock:
-            self._idle = state
-            self._idle_timer = Timer(_ACP_IDLE_SECONDS, self._expire, args=(state,))
-            self._idle_timer.daemon = True
-            self._idle_timer.start()
+    def _turn_lock(self, conversation: str) -> Lock:
+        with self._locks_guard:
+            return self._turn_locks.setdefault(conversation, Lock())
 
     def close(self) -> None:
-        if idle := self._take_idle():
+        for idle in _POOL.drop_owner(self):
             idle.connection.close()
         super().close()
 
@@ -144,13 +176,16 @@ class CodeBuddyClient(ACPClient):
         messages = messages or []
         seconds = _acp._effective_timeout(timeout)
         prompt = cb_util.build_prompt(messages, head)
-        scoped = bool(codebuddy_session_id and messages and self._turn_lock.acquire(blocking=False))
+        # one turn at a time per Hermes conversation; a second, simultaneous turn of the same conversation
+        # (rare) runs one-shot instead of waiting. Different conversations and subagents run side by side.
+        lock = self._turn_lock(codebuddy_session_id) if codebuddy_session_id and messages else None
+        scoped = bool(lock and lock.acquire(blocking=False))
         try:
             identity = (codebuddy_session_id, requested, effort, head) if scoped else None
             message = self._complete_turn(prompt, messages, identity, requested, effort, seconds, bool(tools))
         finally:
             if scoped:
-                self._turn_lock.release()
+                lock.release()
         from types import SimpleNamespace
 
         completion = SimpleNamespace(
@@ -164,7 +199,7 @@ class CodeBuddyClient(ACPClient):
         from types import SimpleNamespace
 
         history = tuple(cb_util.render_transcript([message]) for message in messages) if identity else ()
-        state = self._take_idle() if identity else None
+        state = _POOL.take(self, identity[0]) if identity else None
         delta = state.delta(identity, messages, history) if state else None
         if state and delta is None:
             state.connection.close()
@@ -206,7 +241,7 @@ class CodeBuddyClient(ACPClient):
             if state and ended and not trimmed and (cleaned or tool_calls) and state.connection.alive:
                 state.history = history
                 state.reply = cb_util.render_transcript([{"role": "assistant", "content": cleaned, "tool_calls": tool_calls}])
-                self._retain(state)
+                _POOL.put(self, identity[0], state)
                 state = None
             return SimpleNamespace(content=cleaned, tool_calls=tool_calls, reasoning=reasoning or None,
                                    reasoning_content=reasoning or None, reasoning_details=None)

@@ -134,8 +134,63 @@ class CodeBuddyConversationTests(unittest.TestCase):
         self.ask(self.follow, conversation="hermes-b")
         a, b = self.client.wires
         self.assertNotEqual(a.session, b.session)
-        self.assertFalse(a.alive)
+        self.assertTrue(a.alive)  # conversation A keeps its own idle session
         self.assertIn("Original question", b.prompts[0])
+
+    def test_alternating_conversations_each_keep_their_session(self):
+        self.ask(self.first, conversation="hermes-a")
+        self.ask(self.first, conversation="hermes-b")
+        self.ask(self.follow, conversation="hermes-a")
+        self.ask(self.follow, conversation="hermes-b")
+        a, b = self.client.wires
+        self.assertEqual(len(self.client.wires), 2)
+        for wire in (a, b):
+            self.assertEqual(len(wire.prompts), 2)
+            self.assertNotIn("Original question", wire.prompts[1])
+
+    def test_parallel_subagents_each_reuse_their_session(self):
+        import threading
+        barrier = threading.Barrier(3)
+        errors = []
+
+        def run(conversation):
+            try:
+                self.ask(self.first, conversation=conversation)
+                barrier.wait(timeout=5)  # all first turns done before any follow-up
+                self.ask(self.follow, conversation=conversation)
+            except Exception as exc:  # pragma: no cover - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=run, args=(f"sub-{i}",)) for i in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(self.client.wires), 3)
+        for wire in self.client.wires:
+            self.assertEqual(len(wire.prompts), 2)
+            self.assertNotIn("Original question", wire.prompts[1])
+
+    def test_idle_sessions_are_capped(self):
+        with patch.object(self.mod, "_ACP_MAX_IDLE", 2):
+            for name in ("a", "b", "c"):
+                self.ask(self.first, conversation=name)
+        a, b, c = self.client.wires
+        self.assertFalse(a.alive)  # least recently used goes first
+        self.assertTrue(b.alive and c.alive)
+        self.ask(self.follow, conversation="a")
+        self.assertIn("Original question", self.client.wires[3].prompts[0])
+
+    def test_close_only_ends_own_sessions(self):
+        other = self.mod.CodeBuddyClient()
+        self.addCleanup(other.close)
+        self.ask(self.first)
+        other.chat.completions.create(model=MODEL, messages=self.first,
+                                      **self.mod.codebuddy_profile.build_api_kwargs_extras(session_id="x")[1])
+        other.close()
+        self.assertTrue(self.client.wires[0].alive)
+        self.assertFalse(other.wires[0].alive)
 
     def test_auxiliary_without_conversation_stays_one_shot(self):
         self.ask(self.first, conversation=None)
