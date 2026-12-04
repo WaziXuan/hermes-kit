@@ -320,8 +320,8 @@ class CodeBuddyProfile(ProviderProfile):
         """CodeBuddy credits as usage windows (model picker, /usage, Desktop status bar).
 
         Window "Credits <remain>/<total>" (scope account) is the whole balance; one window per package that
-        still has credits, label "pkg|<name>|<left>/<size>|<expires>" (scope package, so it never marks the
-        account exhausted), for the codebuddy-usage Desktop chip. The wire carries only label/percent/reset."""
+        still has credits, label "pkg|<name>|<left>/<size>|<expires>" (scope model: Hermes accepts only account or
+        model, and model never marks the account exhausted), for the codebuddy-usage Desktop chip. The wire carries only label/percent/reset."""
         from datetime import datetime, timezone
 
         from agent.account_usage import AccountUsageSnapshot, AccountUsageWindow
@@ -349,7 +349,7 @@ class CodeBuddyProfile(ProviderProfile):
             pct = 100.0 * (1 - p["left"] / p["size"]) if p["size"] > 0 else 0.0
             windows.append(AccountUsageWindow(
                 label=f"pkg|{p['name']}|{p['left']:.2f}/{p['size']:g}|{p['expires']}",
-                used_percent=max(0.0, min(100.0, pct)), scope="package"))
+                used_percent=max(0.0, min(100.0, pct)), scope="model"))
         return AccountUsageSnapshot(provider=self.name, source="workbuddy_billing", title="CodeBuddy credits",
                                     fetched_at=datetime.now(timezone.utc), windows=tuple(windows),
                                     details=(f"{remain:.2f} / {total:g} credits left",))
