@@ -1,5 +1,7 @@
 # hermes-kit
 
+中文安装指南（人和 AI 都能照着做）：[GUIDE.zh.md](GUIDE.zh.md)
+
 Optional add-ons for [Hermes Agent](https://github.com/NousResearch/hermes-agent) on Windows (tested on the
 Microsoft Store build, 0.23.5+). Install it and you get one thing right away, the **approval guard**. Every
 other part does nothing until you set it up: a provider stays idle without your sign-in, a setting is off by
