@@ -145,6 +145,9 @@ class CatalogTableTests(unittest.TestCase):
         table = wb.catalog_table(payload)
         self.assertEqual(list(table), ["hy4flash"])
         self.assertEqual(table["hy4flash"]["efforts"], ["high"])
+        self.assertIsNone(table["hy4flash"]["context_length"])
+        table = wb.catalog_table({"data": [{"id": "hy4flash", "efforts": ["high"], "context_length": 960000}]})
+        self.assertEqual(table["hy4flash"]["context_length"], 960000)
         self.assertEqual(wb.catalog_table({"data": [{"id": "x", "object": "model"}]}), {})
 
     def test_save_then_load_prefers_own_cache(self):

@@ -196,7 +196,7 @@ def legacy_models_cache() -> Path:
 
 
 def load_models(path: Path | None = None) -> dict[str, dict[str, Any]]:
-    """``{id: {name, efforts, can_disable_thinking, supports_images, credits}}``: the pool's catalog, else the
+    """``{id: {name, efforts, can_disable_thinking, supports_images, credits, context_length, max_output}}``: the pool's catalog, else the
     CodeBuddy CLI provider's cache, else empty."""
     for candidate in ([path] if path else [models_cache(), legacy_models_cache()]):
         try:
@@ -215,7 +215,8 @@ def catalog_table(payload: Any) -> dict[str, dict[str, Any]]:
     for m in rows if isinstance(rows, list) else []:
         if isinstance(m, dict) and m.get("id") and "efforts" in m:
             table[str(m["id"])] = {k: m.get(k) for k in ("name", "efforts", "can_disable_thinking",
-                                                           "supports_images", "credits")}
+                                                           "supports_images", "credits", "context_length",
+                                                           "max_output")}
     return table
 
 

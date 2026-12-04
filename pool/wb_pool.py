@@ -123,7 +123,23 @@ def model_entry(m: dict) -> dict:
     return {"id": m.get("id"), "object": "model", "owned_by": "workbuddy", "name": m.get("name") or m.get("id"),
             "efforts": [str(e) for e in efforts],
             "can_disable_thinking": bool(r.get("canDisableThinking") or m.get("canDisableThinking")),
-            "supports_images": bool(m.get("supportsImages")), "credits": m.get("credits")}
+            "supports_images": bool(m.get("supportsImages")), "credits": m.get("credits"),
+            "context_length": context_length(m), "max_output": _int(m.get("maxOutputTokens"))}
+
+
+def _int(value) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def context_length(m: dict) -> int | None:
+    """The window a plain request gets: ``contextWindow.defaultLength`` when the model has selectable
+    lengths (the longer ones are opt-in), else ``maxInputTokens``."""
+    cw = m.get("contextWindow") if isinstance(m.get("contextWindow"), dict) else {}
+    return _int(cw.get("defaultLength")) or _int(m.get("maxInputTokens"))
 
 
 def parse_catalog(items, user_id: str | None) -> list[dict] | None:

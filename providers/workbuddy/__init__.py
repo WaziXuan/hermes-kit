@@ -175,6 +175,13 @@ class WorkBuddyProfile(ProviderProfile):
         efforts = entry.get("efforts") if isinstance(entry, dict) else None
         return tuple(efforts) if efforts else wb_util.EFFORT_LADDER
 
+    def get_model_context_length(self, model: str) -> int | None:
+        """The plan's window for *model* from the pool's catalog (WorkBuddy's own product config), so
+        compaction runs at the real limit instead of a guess; a user's model.context_length still wins."""
+        entry = wb_util.load_models().get(str(model or "").strip())
+        value = entry.get("context_length") if isinstance(entry, dict) else None
+        return value if type(value) is int and value > 0 else None
+
     def fetch_account_usage(self, *, base_url: str | None = None, api_key: str | None = None):
         """CodeBuddy credits (same plan). With a pool URL: every pool account's balance (the accounts this
         provider actually spends); otherwise this machine's CodeBuddy sign-in."""

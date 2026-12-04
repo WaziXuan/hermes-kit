@@ -150,6 +150,16 @@ class PoolCreditsTests(unittest.TestCase):
         self.assertEqual(snap.windows[0].label, "Credits 120.50/500")
 
 
+class ContextLengthTests(unittest.TestCase):
+    def test_context_length_from_catalog(self):
+        mod, registered = load("workbuddy", {})
+        table = {"hy4flash": {"context_length": 960000}, "old": {"efforts": ["high"]}}
+        with patch.object(mod.wb_util, "load_models", return_value=table):
+            self.assertEqual(registered[0].get_model_context_length("hy4flash"), 960000)
+            self.assertIsNone(registered[0].get_model_context_length("old"))
+            self.assertIsNone(registered[0].get_model_context_length("missing"))
+
+
 class RuntimeCopyTests(unittest.TestCase):
     def test_finds_credits_through_hermes_home_when_run_from_a_copy(self):
         import shutil

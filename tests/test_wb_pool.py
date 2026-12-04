@@ -79,6 +79,13 @@ class CatalogTests(unittest.TestCase):
     def test_single_effort_field(self):
         self.assertEqual(wp.model_entry({"id": "glm-5.2", "reasoning": {"effort": "medium"}})["efforts"], ["medium"])
 
+    def test_context_length_is_the_default_window(self):
+        e = wp.model_entry({"id": "deepseek-v4.1-flash", "maxInputTokens": 1000000, "maxOutputTokens": 128000,
+                            "contextWindow": {"defaultLength": 300000, "supportedLengths": [300000, 1000000]}})
+        self.assertEqual((e["context_length"], e["max_output"]), (300000, 128000))
+        self.assertEqual(wp.model_entry({"id": "hy4flash", "maxInputTokens": 960000})["context_length"], 960000)
+        self.assertIsNone(wp.model_entry({"id": "x"})["context_length"])
+
     def test_catalog_lives_next_to_the_sign_in(self):
         a = {"auth_dir": "/h/acc-b/home/.local/share/CodeBuddyExtension/Data/Public/auth"}
         self.assertEqual(wp.catalog_glob(a).replace("\\", "/"), "/h/acc-b/home/.codebuddy/local_storage/*.info")
