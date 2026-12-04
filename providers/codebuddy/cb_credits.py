@@ -174,35 +174,67 @@ def fetch(timeout: float = 10.0) -> dict | None:
     return summarize(accounts)
 
 
-def usage_snapshot(provider: str, enabled: bool = True):
-    """Credits as Hermes usage windows (model picker, /usage, Desktop status bar), for the codebuddy and the
-    workbuddy provider alike (same plan). Window "Credits <remain>/<total>" (scope account) is the whole balance;
-    one window per package that still has credits, label "pkg|<name>|<left>/<size>|<expires>" (scope model:
-    Hermes accepts only account or model, and model never marks the account exhausted), for the codebuddy-usage
-    Desktop chip. The wire carries only label/percent/reset."""
+
+def _pct_used(left: float, size: float) -> float:
+    return max(0.0, min(100.0, 100.0 * (1 - left / size))) if size > 0 else (0.0 if left > 0 else 100.0)
+
+
+def _day(text: str) -> str:
+    return str(text or "")[:10]
+
+
+def package_label(pkg: dict) -> str:
+    """"Trial 20.50/100 · until 2026-12-31": readable as is in Hermex's Usage screen and /usage, and parsed by
+    the codebuddy-usage Desktop chip."""
+    until = _day(pkg.get("expires"))
+    return f"{pkg['name']} {pkg['left']:.2f}/{pkg['size']:g}" + (f" · until {until}" if until else "")
+
+
+def windows_for(summary: dict, rows: list[tuple[str, float, float, str]]) -> list:
+    """Window "Credits <remain>/<total>" (scope account: the whole balance), then the given rows (scope model:
+    Hermes accepts only account or model, and model never marks the account exhausted)."""
+    from agent.account_usage import AccountUsageWindow
+
+    remain, total = summary["remain"], summary["total"]
+    windows = [AccountUsageWindow(label=f"Credits {remain:.2f}/{total:g}", used_percent=_pct_used(remain, total))]
+    for label, left, size, _ in rows:
+        windows.append(AccountUsageWindow(label=label, used_percent=_pct_used(left, size), scope="model"))
+    return windows
+
+
+def _snapshot(provider: str, **fields):
     from datetime import datetime, timezone
 
-    from agent.account_usage import AccountUsageSnapshot, AccountUsageWindow
+    from agent.account_usage import AccountUsageSnapshot
 
-    now = datetime.now(timezone.utc)
+    return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", fetched_at=datetime.now(timezone.utc),
+                                **fields)
+
+
+def usage_snapshot(provider: str, enabled: bool = True, summary: dict | None = None):
+    """The signed-in account's credits as Hermes usage windows (model picker, /usage, Desktop chip, Hermex):
+    the balance, then one row per package that still has credits."""
     if not enabled:
-        return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", fetched_at=now,
-                                    unavailable_reason="Credits lookup is off (hermes-kit setting codebuddy_credits)")
-    data = fetch()
+        return _snapshot(provider, unavailable_reason="Credits lookup is off (hermes-kit setting codebuddy_credits)")
+    data = summary if summary is not None else fetch()
     if data is None:
-        return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", fetched_at=now,
-                                    unavailable_reason="No CodeBuddy sign-in found (run `codebuddy` once to sign in, "
-                                                       "or set CODEBUDDY_ACCESS_TOKEN)")
-    remain, total = data["remain"], data["total"]
-    used = 100.0 * (1 - remain / total) if total > 0 else 100.0
-    windows = [AccountUsageWindow(label=f"Credits {remain:.2f}/{total:g}", used_percent=max(0.0, min(100.0, used)))]
-    for pkg in data["packages"]:
-        if pkg["left"] <= 0:
-            continue
-        pct = 100.0 * (1 - pkg["left"] / pkg["size"]) if pkg["size"] > 0 else 0.0
-        windows.append(AccountUsageWindow(
-            label=f"pkg|{pkg['name']}|{pkg['left']:.2f}/{pkg['size']:g}|{pkg['expires']}",
-            used_percent=max(0.0, min(100.0, pct)), scope="model"))
-    return AccountUsageSnapshot(provider=provider, source="workbuddy_billing", title="CodeBuddy credits",
-                                fetched_at=now, windows=tuple(windows),
-                                details=(f"{remain:.2f} / {total:g} credits left",))
+        return _snapshot(provider, unavailable_reason="No CodeBuddy sign-in found (run `codebuddy` once to sign in, "
+                                                      "or set CODEBUDDY_ACCESS_TOKEN)")
+    rows = [(package_label(p), p["left"], p["size"], p.get("expires") or "") for p in data["packages"] if p["left"] > 0]
+    return _snapshot(provider, title="CodeBuddy credits", windows=tuple(windows_for(data, rows)),
+                     details=(f"{data['remain']:.2f} / {data['total']:g} credits left",))
+
+
+def pool_snapshot(provider: str, accounts: list[dict]):
+    """An account pool's credits (wb_pool GET /v2/credits): the pooled balance, then one row per account,
+    "<account> <remain>/<total>"."""
+    good = [a for a in accounts if "error" not in a]
+    if not good:
+        why = "; ".join(f"{a.get('name')}: {a.get('error')}" for a in accounts) or "no accounts"
+        return _snapshot(provider, unavailable_reason=f"Pool credits unavailable ({why})")
+    summary = {"remain": sum(a["remain"] for a in good), "total": sum(a["total"] for a in good)}
+    rows = [(f"{a['name']} {a['remain']:.2f}/{a['total']:g}", a["remain"], a["total"], "") for a in good]
+    details = [f"{summary['remain']:.2f} / {summary['total']:g} credits left on {len(good)} account(s)"]
+    details += [f"{a.get('name')}: {a.get('error')}" for a in accounts if "error" in a]
+    return _snapshot(provider, title="CodeBuddy credits (account pool)", windows=tuple(windows_for(summary, rows)),
+                     details=tuple(details))

@@ -1,12 +1,13 @@
 /**
  * codebuddy-usage — CodeBuddy credits (积分) in the Hermes Desktop status bar, like the VS Code
- * extension "CodeBuddy Usage": chip "⚡ 2830.67", click → remaining / total, and the packages that still
- * have credits with their expiry.
+ * extension "CodeBuddy Usage": chip "⚡ 2830.67", click → remaining / total, and the packages (or, for the
+ * WorkBuddy account pool, the accounts) that still have credits.
  *
- * Data: the gateway's `model.options` usage cache for provider `codebuddy`, filled by hermes-kit's
- * CodeBuddy provider (`fetch_account_usage` → workbuddy.cn billing, with the CodeBuddy sign-in of a
- * VS Code-based IDE). This plugin makes no network calls and never touches credentials.
- * Window labels: "Credits <remain>/<total>" and "pkg|<name>|<left>/<size>|<expires>".
+ * Data: the gateway's `model.options` usage cache for provider `codebuddy` (this machine's CodeBuddy
+ * sign-in), else `workbuddy` (the pool's accounts when a pool is set), filled by hermes-kit's providers.
+ * This plugin makes no network calls and never touches credentials.
+ * Window labels: "Credits <remain>/<total>", then "<name> <left>/<size>[ · until <date>]"
+ * (older gateways: "pkg|<name>|<left>/<size>|<expires>").
  */
 import {
   cn, haptic, host, Popover, PopoverContent, PopoverTrigger, usePluginI18n, useQuery
@@ -22,8 +23,8 @@ const STRINGS = {
   en: {
     title: 'CodeBuddy credits — click for details',
     remaining: 'Remaining',
-    packages: (n, shown) => (n > shown ? `${n} packages with credits, showing ${shown}` : `${n} packages with credits`),
-    pkg: 'Package', left: 'Left', total: 'Total', expires: 'Expires',
+    packages: (n, shown) => (n > shown ? `${n} with credits, showing ${shown}` : `${n} with credits`),
+    pkg: 'Package / account', left: 'Left', total: 'Total', expires: 'Expires',
     noProvider: 'CodeBuddy provider not found — install hermes-kit and rerun bootstrap.',
     loading: 'Loading… (the first request only starts the refresh)',
     refresh: 'Refresh', refreshing: 'Refreshing…', failed: 'Refresh failed',
@@ -32,8 +33,8 @@ const STRINGS = {
   zh: {
     title: 'CodeBuddy 积分 — 点击查看详情',
     remaining: '剩余',
-    packages: (n, shown) => (n > shown ? `${n} 个有余额的套餐，显示前 ${shown} 个` : `${n} 个有余额的套餐`),
-    pkg: '套餐', left: '剩余', total: '总量', expires: '到期',
+    packages: (n, shown) => (n > shown ? `${n} 项有余额，显示前 ${shown} 项` : `${n} 项有余额`),
+    pkg: '套餐 / 账号', left: '剩余', total: '总量', expires: '到期',
     noProvider: '没找到 CodeBuddy 提供方 —— 装好 hermes-kit 后重跑 bootstrap。',
     loading: '加载中…（第一次请求只会触发刷新）',
     refresh: '刷新', refreshing: '刷新中…', failed: '刷新失败',
@@ -69,7 +70,10 @@ function parse(windows) {
       const [, name, amounts, expires] = label.split('|')
       const [left, size] = String(amounts || '').split('/').map(parseFloat)
       packages.push({ name, left, size, expires: expires || '' })
+      continue
     }
+    const r = label.match(/^(.+) (-?[\d.]+)\/([\d.]+)(?: · until (\S+))?$/)
+    if (r) packages.push({ name: r[1], left: parseFloat(r[2]), size: parseFloat(r[3]), expires: r[4] || '' })
   }
   packages.sort((a, b) => String(a.expires).localeCompare(String(b.expires)))
   return { remain, total, packages }
@@ -163,7 +167,7 @@ function Chip() {
                         jsxs('tr', {
                           children: [
                             cell(p.name, 'max-w-40 truncate text-left'), cell(fmt(p.left), 'text-right'),
-                            cell(fmt(p.size), 'text-right'), cell(p.expires, 'text-right whitespace-nowrap')
+                            cell(fmt(p.size), 'text-right'), cell(p.expires || '—', 'text-right whitespace-nowrap')
                           ]
                         }, i)
                       )

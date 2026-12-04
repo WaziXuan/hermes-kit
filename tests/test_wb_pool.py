@@ -3,6 +3,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location("wb_pool", Path(__file__).resolve().parents[1] / "pool" / "wb_pool.py")
@@ -92,3 +93,24 @@ class CatalogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CreditsTests(unittest.TestCase):
+    def test_summarize_prefers_cycle_numbers_and_counts_live_packages(self):
+        items = [{"PackageName": "Trial", "CycleCapacityRemainPrecise": "20.5", "CycleCapacitySizePrecise": "100",
+                  "CapacityRemainPrecise": "999", "CycleEndTime": "2026-12-31 23:59:59"},
+                 {"PackageName": "Old", "CapacityRemainPrecise": "0", "CapacitySizePrecise": "50"}]
+        out = wp.summarize_credits(items)
+        self.assertEqual((out["remain"], out["total"]), (20.5, 100.0))
+        self.assertEqual([p["name"] for p in out["packages"]], ["Trial", "Old"])
+
+    def test_not_signed_in(self):
+        with patch.object(wp, "session_for", return_value=None):
+            wp._credits.clear()
+            self.assertEqual(wp.credits_for({"name": "x", "auth_dir": "/none"}),
+                             {"name": "x", "error": "not signed in"})
+
+    def test_cached_answer_is_reused(self):
+        wp._credits["y"] = (wp.time.time(), {"name": "y", "remain": 1.0, "total": 2.0, "packages": []})
+        with patch.object(wp, "session_for", side_effect=AssertionError("cache missed")):
+            self.assertEqual(wp.credits_for({"name": "y"})["remain"], 1.0)

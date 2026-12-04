@@ -95,7 +95,7 @@ class CreditsTests(unittest.TestCase):
         snap = self.snapshot("workbuddy")
         self.assertEqual(snap.provider, "workbuddy")
         labels = [w.label for w in snap.windows]
-        self.assertEqual(labels, ["Credits 120.50/500", "pkg|Trial|20.50/100|2026-12-31"])
+        self.assertEqual(labels, ["Credits 120.50/500", "Trial 20.50/100 · until 2026-12-31"])
         self.assertEqual([w.scope for w in snap.windows], ["account", "model"])
 
     def test_credits_off(self):
@@ -111,6 +111,43 @@ class CreditsTests(unittest.TestCase):
         snap = self.snapshot("codebuddy")
         self.assertEqual(snap.provider, "codebuddy")
         self.assertEqual(len(snap.windows), 2)
+
+
+class PoolCreditsTests(unittest.TestCase):
+    POOL = [{"name": "oof", "remain": 1500.0, "total": 3000.0, "packages": []},
+            {"name": "cherrrish", "remain": 10.0, "total": 100.0, "packages": []},
+            {"name": "broken", "error": "billing HTTP 403"}]
+
+    def usage(self, accounts, settings=None):
+        settings = {"workbuddy_pool_url": "http://pool:8795/v2", **(settings or {})}
+        mod, registered = load("workbuddy", settings)
+        profile = registered[0]
+        with patch.dict(sys.modules, fake_modules(settings, [])):
+            credits = mod._cb_credits()
+            with patch.object(mod, "_cb_credits", return_value=credits),                     patch.object(mod, "_pool_credits", return_value=accounts) as asked,                     patch.object(credits, "fetch", side_effect=AssertionError("local sign-in must not be used")):
+                snap = profile.fetch_account_usage(api_key="pool-key")
+        return snap, asked
+
+    def test_pool_accounts_become_rows(self):
+        snap, asked = self.usage(self.POOL)
+        self.assertEqual(asked.call_args.args, ("http://pool:8795/v2", "pool-key"))
+        self.assertEqual([w.label for w in snap.windows], ["Credits 1510.00/3100", "oof 1500.00/3000", "cherrrish 10.00/100"])
+        self.assertEqual([round(w.used_percent) for w in snap.windows], [51, 50, 90])
+        self.assertEqual([w.scope for w in snap.windows], ["account", "model", "model"])
+        self.assertIn("broken: billing HTTP 403", snap.details)
+
+    def test_pool_unreachable(self):
+        snap, _ = self.usage(None)
+        self.assertEqual(snap.windows, ())
+        self.assertIn("unreachable", snap.unavailable_reason)
+
+    def test_no_pool_uses_local_sign_in(self):
+        mod, registered = load("workbuddy", {})
+        with patch.dict(sys.modules, fake_modules({}, [])):
+            credits = mod._cb_credits()
+            with patch.object(mod, "_cb_credits", return_value=credits),                     patch.object(mod, "_pool_credits", side_effect=AssertionError("no pool")),                     patch.object(credits, "fetch", return_value=CREDITS):
+                snap = registered[0].fetch_account_usage()
+        self.assertEqual(snap.windows[0].label, "Credits 120.50/500")
 
 
 class RuntimeCopyTests(unittest.TestCase):

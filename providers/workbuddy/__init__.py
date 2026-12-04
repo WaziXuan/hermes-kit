@@ -176,16 +176,59 @@ class WorkBuddyProfile(ProviderProfile):
         return tuple(efforts) if efforts else wb_util.EFFORT_LADDER
 
     def fetch_account_usage(self, *, base_url: str | None = None, api_key: str | None = None):
-        """CodeBuddy credits (same plan), from the CodeBuddy provider's cb_credits next to this folder."""
+        """CodeBuddy credits (same plan). With a pool URL: every pool account's balance (the accounts this
+        provider actually spends); otherwise this machine's CodeBuddy sign-in."""
         credits = _cb_credits()
         if credits is None:
             return None
-        return credits.usage_snapshot(self.name, _kit_flag("codebuddy_credits"))
+        enabled = _kit_flag("codebuddy_credits")
+        pool = _pool_url()
+        if not (enabled and pool):
+            return credits.usage_snapshot(self.name, enabled)
+        accounts = _pool_credits(pool, api_key or _pool_key())
+        if accounts is None:
+            return credits.pool_snapshot(self.name, [{"name": "pool", "error": "unreachable or key rejected"}])
+        return credits.pool_snapshot(self.name, accounts)
 
     def fetch_models(self, *, api_key: str | None = None, base_url: str | None = None,
                      timeout: float = 15.0) -> list[str] | None:
         _refresh_catalog(api_key, base_url, timeout)
         return list(wb_util.load_models()) or list(wb_util.FALLBACK_MODELS)
+
+
+def _pool_key() -> str:
+    """The key for the pool: WORKBUDDY_API_KEY, else the first workbuddy entry of Hermes' credential pool."""
+    import os
+
+    key = os.getenv("WORKBUDDY_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        from agent.credential_pool import load_pool
+
+        for entry in load_pool("workbuddy").entries():
+            key = str(getattr(entry, "runtime_api_key", "") or "").strip()
+            if key:
+                return key
+    except Exception as exc:
+        logger.debug("workbuddy: no pool key: %s", exc)
+    return ""
+
+
+def _pool_credits(pool: str, key: str, timeout: float = 20.0) -> list[dict] | None:
+    """wb_pool GET /v2/credits -> [{name, remain, total, packages} | {name, error}], or None."""
+    if not key:
+        return None
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(pool.rstrip("/") + "/credits", headers={"Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            accounts = json.loads(resp.read().decode("utf-8")).get("accounts")
+        return accounts if isinstance(accounts, list) else None
+    except Exception as exc:
+        logger.debug("workbuddy: pool credits from %s failed: %s", pool, exc)
+        return None
 
 
 def _refresh_catalog(api_key: str | None, base_url: str | None, timeout: float = 15.0) -> bool:

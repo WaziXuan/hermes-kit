@@ -9,6 +9,7 @@ its auth file, so the CLI's refreshes are picked up without a restart.
   GET  /v2/models             the models, effort levels, image support and credit rates the CLI's cached
                               product config lists for the account in use (fixed list if none cached)
   GET  /health                accounts, cooldowns, token expiry (no secrets)
+  GET  /v2/credits            each account's credit balance and packages (workbuddy.cn billing, cached 2 min)
 
 Accounts are used one at a time (the gateway's prompt cache is per account); a rate limit (6004/429), used-up
 credits (14018), 401/403 or 5xx before the first byte benches that account and the request goes to the next.
@@ -41,6 +42,16 @@ _QUOTA_TEXT = re.compile(r"额度已用尽|额度.{0,6}用尽|购买加量包|qu
 _RATE_TEXT = re.compile(r"频率限制|rate\s*limit|too\s*many\s*requests|请求过于频繁", re.I)
 MODELS = ["deepseek-v4.1-flash", "deepseek-v4-pro", "glm-5.4", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro",
           "hy4std", "hy4flash", "minimax-m3.1-flash"]
+
+# credits: the billing call of the VS Code extension "CodeBuddy Usage" (same request and headers as
+# providers/codebuddy/cb_credits.py; the endpoint answers 403 without them)
+BILLING_HOST = "www.workbuddy.cn"
+BILLING_PATH = "/billing/meter/get-user-resource"
+PACKAGE_CODES = ["TCACA_code_008_cfWoLwvjU4", "TCACA_code_009_0XmEQc2xOf", "TCACA_code_038_OhvqZtiPKr",
+                 "TCACA_code_007_nzdH5h4Nl0", "TCACA_code_028_NtpWi0jzXs", "TCACA_code_029_6wCGEWquYy",
+                 "TCACA_code_030_BjSt89qTvr"]
+CREDITS_TTL = 120
+_credits: dict[str, tuple[float, dict]] = {}  # account name -> (fetched, summary)
 
 _lock = threading.Lock()
 _bench: dict[str, tuple[float, str]] = {}  # name -> (until, why)
@@ -149,6 +160,66 @@ def catalog_for(account: dict, user_id: str | None) -> list[dict] | None:
         if found:
             best = (mtime, found)
     return best[1] if best else None
+
+
+def _num(value) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def summarize_credits(items: list[dict]) -> dict:
+    """Totals the way the extension shows them (cb_credits.summarize): current-cycle numbers when present,
+    the total only over packages that still have credits."""
+    remain = total = 0.0
+    packages = []
+    for a in items:
+        if a.get("CycleCapacityRemainPrecise") is not None and a.get("CycleCapacitySizePrecise") is not None:
+            left, size = _num(a["CycleCapacityRemainPrecise"]), _num(a["CycleCapacitySizePrecise"])
+        else:
+            left, size = _num(a.get("CapacityRemainPrecise")), _num(a.get("CapacitySizePrecise"))
+        remain += left
+        if left > 0:
+            total += size
+        packages.append({"name": a.get("PackageName") or a.get("PackageCode") or "?", "left": left, "size": size,
+                         "expires": a.get("CycleEndTime") or ""})
+    packages.sort(key=lambda p: (p["left"] <= 0, str(p["expires"])))
+    return {"remain": remain, "total": total, "packages": packages}
+
+
+def credits_for(account: dict) -> dict:
+    """{name, remain, total, packages} for one account, or {name, error}; cached CREDITS_TTL seconds."""
+    name = account["name"]
+    with _lock:
+        hit = _credits.get(name)
+    if hit and time.time() - hit[0] < CREDITS_TTL:
+        return hit[1]
+    s = session_for(account)
+    if not s:
+        return {"name": name, "error": "not signed in"}
+    body = json.dumps({"PageNumber": 1, "PageSize": 200, "ProductCode": "p_tcaca", "Status": [0, 3],
+                       "OnlyValidPeriod": True, "PackageCodes": PACKAGE_CODES, "NeedInUsage": True})
+    headers = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+               "Chrome/153.0.0.0 Safari/537.36", "authorization": "Bearer " + s["token"],
+               "accept": "application/json, text/plain, */*", "content-type": "application/json",
+               "origin": "https://" + BILLING_HOST, "referer": f"https://{BILLING_HOST}/profile/plans-usage",
+               "x-client-platform": "web"}
+    try:
+        conn = http.client.HTTPSConnection(BILLING_HOST, timeout=15)
+        conn.request("POST", BILLING_PATH, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read()
+        conn.close()
+        if resp.status != 200:
+            return {"name": name, "error": f"billing HTTP {resp.status}"}
+        items = ((((json.loads(raw) or {}).get("data") or {}).get("Response") or {}).get("Data") or {}).get("Accounts") or []
+    except (OSError, ValueError) as exc:
+        return {"name": name, "error": type(exc).__name__}
+    out = {"name": name, **summarize_credits(items)}
+    with _lock:
+        _credits[name] = (time.time(), out)
+    return out
 
 
 def classify(status: int, text: str) -> str | None:
@@ -263,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 if found:
                     return self._json(200, {"object": "list", "account": a["name"], "data": found})
             return self._json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in MODELS]})
+        if self.path.rstrip("/").endswith("/credits"):
+            return self._json(200, {"accounts": [credits_for(a) for a in load_config()["accounts"]]})
         if self.path.rstrip("/") == "/health":
             now, out = time.time(), []
             for a in load_config()["accounts"]:
