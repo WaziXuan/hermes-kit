@@ -20,11 +20,13 @@ def _setting(ctx, key: str, default: bool = True) -> bool:
 
 
 def register(ctx):
-    from . import chrome_cdp, guard
+    from . import browser_cursor, chrome_cdp, guard
 
-    def pre_tool_call(*, tool_name=None, args=None, **_):
+    def pre_tool_call(*, tool_name=None, args=None, task_id=None, **_):
         if tool_name in chrome_cdp.BROWSER_TOOLS:
             chrome_cdp.sync(enabled=_setting(ctx, "live_chrome", False))  # never raises
+            if tool_name == "browser_exec":
+                browser_cursor.ensure(task_id, enabled=_setting(ctx, "agent_cursor", True))  # never raises
             return None
         try:
             off = frozenset(kind for key, kind in guard.SETTING_KINDS.items() if not _setting(ctx, key))

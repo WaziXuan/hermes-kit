@@ -31,6 +31,7 @@ Desktop → Plugins → hermes-kit (or `hermes plugins config hermes-kit`).
 |---|---|---|
 | Ask before package installs / downloads / startup changes / pushing / sending email | on | Hermes' approval dialog before those commands and MCP send tools run |
 | Use my live Chrome for browser tools | off | browser tools work in your own Chrome, with your sign-ins (turn on `chrome://inspect/#remote-debugging`) |
+| Show the agent's cursor in the browser | on | a "Hermes" cursor glides to each point `browser_exec` clicks, scrolls or hovers, like Codex's browser |
 | Let subagents run on a model I name | on | "use DeepSeek for this" → that subagent runs on DeepSeek (needs bootstrap) |
 | Show CodeBuddy credits | on | credit chip in the status bar (only with the CodeBuddy provider) |
 | WorkBuddy pool URL / WorkBuddy key | empty | see WorkBuddy below; the key is stored in Hermes `.env`, not `config.yaml` |
@@ -83,6 +84,14 @@ is set up.
 
 **Live Chrome** (`chrome_cdp.py`): with the setting on, browser tools attach to the Chrome you are using
 (it follows `DevToolsActivePort`; Chrome asks "Allow remote debugging?" on each connect).
+
+**Agent cursor** (`browser_cursor.py`): before each `browser_exec` the plugin keeps a marked block in the
+task workspace's `agent_helpers.py` (the harness loads that file into every call), which wraps the
+harness's `cdp()`. Every CDP mouse event then first moves an in-page cursor there (closed shadow root,
+`pointer-events: none`, so clicks land exactly as before) and marks clicks with a ripple; the cursor is
+hidden while the harness takes a screenshot, so the model never sees it. Clicks done in page JavaScript
+(`element.click()`) and `browser_cdp` calls don't move it. Turning the setting off removes the block on
+the next browser call; the agent's own code in that file is left alone.
 
 **Session Finder MCP** (`servers/session_finder_stdio.py`). Run the Windows installer from
 [Session Finder](https://github.com/WaziXuan/session-finder), then rerun `bootstrap.ps1`.

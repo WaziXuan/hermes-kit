@@ -45,6 +45,7 @@ $env:HERMES_GATEWAY_INSTALL_START_ON_LOGIN='0'; hermes -p default gateway stop
 | 功能 | 怎么开 |
 |---|---|
 | 浏览器工具用你自己的 Chrome（带你的登录状态） | 设置里打开 "Use my live Chrome"，再在 Chrome 打开 `chrome://inspect/#remote-debugging` |
+| 像 Codex 那样看到 agent 的鼠标（"Hermes" 光标滑到点击处，点击有波纹） | 默认已开；不想要就关掉 "Show the agent's cursor in the browser" |
 | 让子代理用指定模型（"这个用 DeepSeek 做"） | 默认已开（bootstrap 会设置） |
 | CodeBuddy 套餐当模型用 | 安装 CodeBuddy CLI，在终端运行一次 `codebuddy` 登录，再跑一遍 bootstrap |
 | 已经用 WorkBuddy（HTTP），不想在模型列表里看到 CLI | 设置里关掉 "CodeBuddy CLI as a model provider"，重跑 bootstrap 再重启 gateway；积分小部件会改跟 WorkBuddy。想恢复就打开它，同样重跑 bootstrap |

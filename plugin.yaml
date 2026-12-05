@@ -42,6 +42,11 @@ config_schema:
     default: false
     label: "Use my live Chrome for browser tools"
     description: 'Attach the browser tools to the Chrome you are using, with your sign-ins (chrome://inspect/#remote-debugging must be on; Chrome asks "Allow remote debugging?"). Off: Hermes uses its own browser.'
+  agent_cursor:
+    type: bool
+    default: true
+    label: "Show the agent's cursor in the browser"
+    description: 'Like Codex: a "Hermes" cursor glides to each point the browser tools click, scroll or hover, and a ripple marks the click. Drawn in the page, invisible to clicks and hidden from the agent''s screenshots. Adds up to half a second per click. Off: removed from the next browser call on.'
   subagent_models:
     type: bool
     default: true
