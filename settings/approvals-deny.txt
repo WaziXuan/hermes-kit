@@ -26,3 +26,7 @@
 *curl * | sh*
 *curl * | bash*
 *wget * | sh*
+# MCP OAuth tokens: Hermes refreshes them itself under a lock. A command that reads the token files or posts a
+# refresh by hand burns the single-use refresh token and logs every profile out (read_file already refuses them).
+*mcp-tokens*
+*grant_type=refresh_token*
