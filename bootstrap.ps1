@@ -17,6 +17,9 @@
 #   -WebappUrl <https url>              gateway webapp (Hermex native mode) behind your tunnel
 #   -Autostart                          gateway + app minimized at logon (Startup folder)
 #   -KeepCdpUrl                         keep a fixed browser.cdp_url
+#   -MemoryBridge / -NoMemoryBridge     memory.provider memory-bridge on / off (recall Claude Code, Codex,
+#                                       WorkBuddy, Antigravity memories; read-only). Without either, the first
+#                                       interactive run asks once
 [CmdletBinding()]
 param(
     [switch]$SmartApprovals,
@@ -26,7 +29,9 @@ param(
     [switch]$AgySync,
     [string]$WebappUrl,
     [switch]$Autostart,
-    [switch]$KeepCdpUrl
+    [switch]$KeepCdpUrl,
+    [switch]$MemoryBridge,
+    [switch]$NoMemoryBridge
 )
 $ErrorActionPreference = 'Stop'
 
@@ -43,6 +48,8 @@ function Set-HermesKeys([string]$prefix, $map) {
     }
 }
 function Set-KitSetting([string]$key, $value) { Set-HermesKeys 'plugins.entries.hermes-kit.settings' ([ordered]@{ $key = $value }) }
+# a config value as text, '' when unset (`config get` exits 1 for a missing key)
+function Get-HermesValue([string]$key) { $v = & hermes config get $key 2>$null; if ($LASTEXITCODE) { return '' }; "$($v | Where-Object { $_ -notmatch 'out of sync' } | Select-Object -Last 1)".Trim() }
 
 $cfg = (Invoke-Hermes config path | Select-Object -Last 1).ToString().Trim()
 $hhome = Split-Path $cfg
@@ -131,6 +138,51 @@ if ((Test-Path $wbCatalog) -and $pyExe) {
     $out = & $pyExe -c $code (Join-Path $plugin 'providers\workbuddy') 2>&1 | Out-String
     Write-Host "model picker credit rates: $(if ($out -match 'True') { 'written' } else { 'unchanged' })"
 }
+
+# 3c. memory-bridge: a memory provider that recalls what Claude Code / Codex / WorkBuddy / Antigravity remember on
+#     this PC (read-only, local). Hermes finds memory providers in plugins\<name>, so link it there; it does
+#     nothing until memory.provider names it. Only one external memory provider can be active at a time.
+$mbLink = Join-Path $hhome 'plugins\memory-bridge'
+$mbTarget = Join-Path $plugin 'memory\memory_bridge'
+$mbItem = Get-Item $mbLink -ErrorAction SilentlyContinue
+if ($mbItem -and $mbItem.LinkType -ne 'Junction') { Write-Warning "$mbLink exists and is not a junction; leaving it alone" }
+elseif (-not $mbItem -or $mbItem.Target -ne $mbTarget) {
+    if ($mbItem) { $mbItem.Delete() }
+    New-Item -ItemType Junction -Path $mbLink -Target $mbTarget | Out-Null
+}
+$memProvider = (Get-HermesValue 'memory.provider')
+if ($memProvider -in @('None', 'null', 'builtin')) { $memProvider = '' }
+$mbAsked = (Get-HermesValue 'plugins.entries.hermes-kit.settings.memory_bridge_asked')
+$turnOn = $null
+if ($MemoryBridge) { $turnOn = $true }
+elseif ($NoMemoryBridge) { $turnOn = $false }
+elseif (-not $memProvider -and $mbAsked -ne 'True' -and $mbAsked -ne 'true' -and [Environment]::UserInteractive -and
+        -not ([Environment]::GetCommandLineArgs() -match '^-NonI')) {
+    Write-Host ""
+    Write-Host "memory-bridge: Hermes can recall what your other agents on this PC remember (read-only, local):"
+    if ($pyExe) {
+        $sv = & $pyExe (Join-Path $mbTarget 'index.py') survey 2>$null | Out-String
+        try { $sv = $sv | ConvertFrom-Json } catch { $sv = $null }
+        if ($sv) { foreach ($n in 'claude', 'codex', 'workbuddy', 'antigravity') {
+            $r = $sv.$n; Write-Host ("  {0,-12} {1,4} files  {2,8:N0} KB" -f $n, $r.files, ($r.bytes / 1KB)) } }
+    }
+    $ans = Read-Host "Turn it on? (each app can be switched off later in the plugin settings) [y/N]"
+    $turnOn = $ans -match '^(y|yes)$'
+    Set-KitSetting 'memory_bridge_asked' $true
+}
+if ($turnOn -eq $true) {
+    if ($memProvider -and $memProvider -ne 'memory-bridge') {
+        Write-Warning "memory.provider is '$memProvider'; only one memory provider can be active. Switch with: hermes config set memory.provider memory-bridge"
+    } elseif ($memProvider -ne 'memory-bridge') {
+        Invoke-Hermes config set memory.provider memory-bridge | Out-Null
+    }
+    Set-KitSetting 'memory_bridge_asked' $true
+} elseif ($turnOn -eq $false -and $memProvider -eq 'memory-bridge') {
+    Invoke-Hermes config set memory.provider '' | Out-Null
+    Set-KitSetting 'memory_bridge_asked' $true
+}
+$memNow = (Get-HermesValue 'memory.provider')
+Write-Host "memory-bridge: $(if ($memNow -eq 'memory-bridge') { 'on (memory.provider)' } else { 'off' })"
 
 # 4. subagents on a model the user names; without a name it routes like Hermes' default backend
 Set-HermesKeys delegation ([ordered]@{ backend = 'pick-model' })

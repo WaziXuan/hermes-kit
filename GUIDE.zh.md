@@ -49,6 +49,7 @@ $env:HERMES_GATEWAY_INSTALL_START_ON_LOGIN='0'; hermes -p default gateway stop
 | CodeBuddy 套餐当模型用 | 安装 CodeBuddy CLI，在终端运行一次 `codebuddy` 登录，再跑一遍 bootstrap |
 | 已经用 WorkBuddy（HTTP），不想在模型列表里看到 CLI | 设置里关掉 "CodeBuddy CLI as a model provider"，重跑 bootstrap 再重启 gateway；积分小部件会改跟 WorkBuddy。想恢复就打开它，同样重跑 bootstrap |
 | 在 Hermes 里查历史会话和子代理 | 运行 [Session Finder](https://github.com/WaziXuan/session-finder) 的 Windows 安装器，再跑一遍 bootstrap。用 `hermes mcp test session-finder` 验证 |
+| 让 Hermes 记得你在 Claude Code / Codex / WorkBuddy / Antigravity 里留下的记忆（只读，不复制不上传） | 第一次跑 bootstrap 时会问你；之后用 `bootstrap.ps1 -MemoryBridge` 打开、`-NoMemoryBridge` 关掉；设置里四个 "Memory bridge" 开关选读哪些应用。改完重启 gateway |
 | 智能审批（低风险的自动放行，高风险的拦下或问你） | `bootstrap.ps1 -SmartApprovals` |
 | 开机自动启动 Hermes（最小化） | `bootstrap.ps1 -Autostart` |
 | 用 Clash 等 TUN 代理时网页工具打不开 | `bootstrap.ps1 -FakeIpRange 198.18.0.0/15` |

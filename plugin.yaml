@@ -67,6 +67,26 @@ config_schema:
     env: WORKBUDDY_API_KEY
     label: "WorkBuddy key"
     description: 'Your pool key (or a WorkBuddy sign-in token). Stored in Hermes .env, never in config.yaml. Restart the gateway after changing it.'
+  memory_bridge_claude:
+    type: bool
+    default: true
+    label: "Memory bridge: Claude Code"
+    description: 'Only when memory.provider is memory-bridge (bootstrap.ps1 -MemoryBridge, or say yes when it asks): Hermes recalls what Claude Code remembers (~\.claude\projects\*\memory). Read-only, local; nothing is copied or sent.'
+  memory_bridge_codex:
+    type: bool
+    default: true
+    label: "Memory bridge: Codex"
+    description: 'Codex memories (~\.codex\memories: memory summary, task groups, rollout summaries). Read-only, local.'
+  memory_bridge_workbuddy:
+    type: bool
+    default: true
+    label: "Memory bridge: WorkBuddy"
+    description: 'WorkBuddy memory blocks (~\.workbuddy\memory). Read-only, local.'
+  memory_bridge_antigravity:
+    type: bool
+    default: true
+    label: "Memory bridge: Antigravity"
+    description: 'Google Antigravity rules and knowledge items (~\.gemini\GEMINI.md, ~\.gemini\antigravity\knowledge). Read-only, local. Restart the gateway after changing these.'
   agy_sync:
     type: bool
     default: false

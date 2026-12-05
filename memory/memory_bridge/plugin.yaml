@@ -1,0 +1,6 @@
+name: memory-bridge
+version: 1.0.0
+kind: exclusive
+description: "Recall what your other agents on this PC remember (Claude Code, Codex, WorkBuddy, Antigravity memory files). Read-only, local, nothing copied or sent. Part of hermes-kit; activate with memory.provider: memory-bridge."
+author: WaziXuan
+license: MIT

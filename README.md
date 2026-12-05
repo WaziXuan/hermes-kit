@@ -35,6 +35,7 @@ Desktop → Plugins → hermes-kit (or `hermes plugins config hermes-kit`).
 | Show CodeBuddy credits | on | credit chip in the status bar (only with the CodeBuddy provider) |
 | WorkBuddy pool URL / WorkBuddy key | empty | see WorkBuddy below; the key is stored in Hermes `.env`, not `config.yaml` |
 | Keep agy up to date | off | see Antigravity below |
+| Memory bridge: Claude Code / Codex / WorkBuddy / Antigravity | on | which apps' memories memory-bridge reads (only once it is the memory provider) |
 
 ## Parts
 
@@ -87,6 +88,15 @@ is set up.
 [Session Finder](https://github.com/WaziXuan/session-finder), then rerun `bootstrap.ps1`.
 The installer supports Windows machines with Hermes as their only agent client.
 Run `hermes mcp test session-finder` to check the connection.
+
+**Memory bridge** (`memory/memory_bridge`): a Hermes memory provider that recalls what your other agents on
+this PC remember: Claude Code (`~/.claude/projects/*/memory`, `CLAUDE.md`), Codex (`~/.codex/memories`,
+`AGENTS.md`), WorkBuddy (`~/.workbuddy/memory`) and Antigravity (`~/.gemini/GEMINI.md`, knowledge items).
+Read-only and local: files are read in place, never copied, sent or changed. Each turn the few closest entries
+are added as dated reference notes, and the `memory_bridge_search` tool searches on demand. Hermes' own
+MEMORY.md / USER.md keep working alongside. The first interactive bootstrap run shows what each app has and asks;
+later use `-MemoryBridge` / `-NoMemoryBridge`, and the four settings above pick the apps. Hermes allows one
+external memory provider, so bootstrap leaves an existing one (Honcho, mem0, ...) alone.
 
 **Smaller fixes**: `-FakeIpRange 198.18.0.0/15` for a TUN proxy in fake-IP mode (Hermes' URL guard otherwise
 blocks every public site); the Windows `fcntl` fix for the Hermex iPhone app's `hermex-push` plugin;
