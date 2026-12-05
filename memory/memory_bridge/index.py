@@ -8,7 +8,7 @@ import math
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -35,6 +35,18 @@ class Entry:
     mtime: float
     tokens: dict = field(default_factory=dict, repr=False)
     length: int = 0
+    project: str = ""          # Claude Code project folder the memory belongs to ("" = global / other apps)
+    also_in: tuple = ()        # search results only: projects holding an identical copy
+
+
+def project_of(source: str, path: Path) -> str:
+    r"""Claude Code keeps memories per project: ``projects/<folder>/memory/x.md``, the folder being the project's
+    path with ``:``, ``\`` and ``/`` turned into ``-`` (``D:\Work\app`` -> ``D--Work-app``). That folder name is
+    the label; it cannot be turned back into the path reliably (``-`` is ambiguous)."""
+    path = Path(path)
+    if source == "claude" and path.parent.name == "memory" and path.parent.parent.parent.name == "projects":
+        return path.parent.parent.name
+    return ""
 
 
 def tokenize(text: str) -> list[str]:
@@ -146,6 +158,7 @@ def entries_from(source: str, path: Path, text: str, mtime: float) -> list[Entry
     if source == "workbuddy":
         body = _workbuddy_body(body)
     base = meta.get("description") or meta.get("name") or path.stem
+    project = project_of(source, path)
     out: list[Entry] = []
     heads: list[str] = []
     section: list[str] = []
@@ -156,7 +169,7 @@ def entries_from(source: str, path: Path, text: str, mtime: float) -> list[Entry
             return
         title = " › ".join([base] + heads[-2:]) if heads else base
         for piece in _pieces(joined):
-            out.append(Entry(source, str(path), title, piece, mtime))
+            out.append(Entry(source, str(path), title, piece, mtime, project=project))
 
     for line in body.splitlines():
         m = _HEADING.match(line)
@@ -216,12 +229,19 @@ class MemoryIndex:
             except OSError:
                 continue
             entries += entries_from(source, Path(path), text, mtime_ns / 1e9)
+        # identical copies (memory synced into several projects) are indexed once: the newest copy, with the
+        # other projects holding it in ``also_in``
         newest: dict[tuple, Entry] = {}
+        where: dict[tuple, set] = {}
         for e in entries:
-            key = (e.source, Path(e.path).name, e.title, e.text)
-            if key not in newest or e.mtime > newest[key].mtime:
+            key = (e.source, e.title, " ".join(e.text.split()))
+            where.setdefault(key, set()).add(e.project)
+            if key not in newest or (e.mtime, e.project) > (newest[key].mtime, newest[key].project):
                 newest[key] = e
-        entries = list(newest.values())
+        entries = []
+        for key, e in newest.items():
+            others = tuple(sorted(p for p in where[key] if p and p != e.project))
+            entries.append(replace(e, also_in=others) if others else e)
         df: dict[str, int] = {}
         for e in entries:
             toks = tokenize(e.title) * 2 + tokenize(e.text)
@@ -255,14 +275,18 @@ class MemoryIndex:
                     s += idf[t] * f * (k1 + 1) / (f + k1 * (1 - b + b * e.length / self._avg))
             if s > 0:
                 scored.append((s, e))
+        scored.sort(key=lambda x: (-x[0], x[1].project))
+        # the same text in several places (memory synced into every project) is one result, listing the other
+        # projects; different texts that happen to share a file name stay separate
+        groups: dict[tuple, list] = {}
+        for s, e in scored:
+            groups.setdefault((e.source, " ".join(e.text.split())), []).append((s, e))
+        scored = []
+        for hits in groups.values():
+            s, e = hits[0]
+            others = tuple(sorted({p for _, h in hits for p in (h.project, *h.also_in) if p and p != e.project}))
+            scored.append((s, replace(e, also_in=others) if others else e))
         scored.sort(key=lambda x: -x[0])
-        seen, unique = set(), []
-        for x in scored:
-            key = (x[1].source, Path(x[1].path).name)
-            if key not in seen:
-                seen.add(key)
-                unique.append(x)
-        scored = unique
         if not scored or scored[0][0] < min_score:
             return []
         top = scored[0][0]

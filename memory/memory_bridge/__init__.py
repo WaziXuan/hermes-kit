@@ -56,10 +56,22 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def where(e) -> str:
+    """Which Claude Code project(s) a memory is in: ``project D--Work-app``, ``projects D--A, D--B`` or, for one
+    synced into many, ``in 8 projects``; '' for global / other apps' memories."""
+    names = [p for p in (e.project, *e.also_in) if p]
+    if not names:
+        return ""
+    if len(names) >= 3:
+        return f"in {len(names)} projects"
+    return ("project " if len(names) == 1 else "projects ") + ", ".join(names)
+
+
 def format_notes(hits: list, budget: int = PREFETCH_BUDGET) -> tuple[str, int]:
     lines, used = [], 0
     for _score, e in hits:
-        line = f"- [{_index.LABELS[e.source]} · {Path(e.path).name} · {_age(e.mtime)}] {e.title}: {_clip(e.text, ENTRY_CHARS)}"
+        tag = " · ".join(x for x in (_index.LABELS[e.source], where(e), Path(e.path).name, _age(e.mtime)) if x)
+        line = f"- [{tag}] {e.title}: {_clip(e.text, ENTRY_CHARS)}"
         if used + len(line) > budget and lines:
             break
         lines.append(line)
@@ -149,7 +161,8 @@ class MemoryBridgeProvider(MemoryProvider):
         hits = self._index.search(query, limit=limit, source=source, min_score=0.5, relative=0.0)
         return json.dumps({
             "sources": list(self._index.sources),
-            "results": [{"app": _index.LABELS[e.source], "file": e.path, "written": _age(e.mtime),
+            "results": [{"app": _index.LABELS[e.source], "project": e.project or None, "also_in": list(e.also_in),
+                         "file": e.path, "written": _age(e.mtime),
                          "title": e.title, "text": e.text if full else _clip(e.text, ENTRY_CHARS),
                          "score": round(s, 2)} for s, e in hits],
         }, ensure_ascii=False)

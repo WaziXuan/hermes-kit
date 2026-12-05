@@ -165,6 +165,29 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(hits[0][1].source, "claude")
         self.assertEqual(sum(1 for _, e in hits if e.source == "claude"), 1)  # copies collapse
 
+    def test_project_label_and_identical_copies(self):
+        t = Tree()
+        try:
+            t.add("claude", "projects/D--Sandbox/memory/feedback_keep_clash_tun.md", CLAUDE_MEMORY)
+            t.add("claude", "projects/E--Work-app/memory/feedback_keep_clash_tun.md", CLAUDE_MEMORY)
+            t.add("claude", "projects/E--Work-app/memory/project_notes.md", "---\nname: notes\n---\nquokka relay on port 7000\n")
+            t.add("claude", "projects/D--Sandbox/memory/project_notes.md", "---\nname: notes\n---\nquokka relay moved to port 9000\n")
+            idx = ix.MemoryIndex(("claude",), recheck=0, lister=t.lister)
+            hits = idx.search("Clash Verge TUN", min_score=0.1)
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(sorted((hits[0][1].project, *hits[0][1].also_in)), ["D--Sandbox", "E--Work-app"])
+            notes, _ = self.mod_format(hits)
+            self.assertRegex(notes, r"projects (D--Sandbox, E--Work-app|E--Work-app, D--Sandbox) ")
+            three = ix.Entry("claude", "x.md", "t", "body", 0.0, project="A", also_in=("B", "C"))
+            self.assertEqual(load_provider().where(three), "in 3 projects")
+            quokka = idx.search("quokka relay port", min_score=0.1, relative=0.0)
+            self.assertEqual(sorted(e.project for _, e in quokka), ["D--Sandbox", "E--Work-app"])  # same name, different text
+        finally:
+            t.tmp.cleanup()
+
+    def mod_format(self, hits):
+        return load_provider().format_notes(hits)
+
     def test_source_filter_and_cjk(self):
         hits = self.idx.search("简短的回答", source="workbuddy", min_score=0.1)
         self.assertEqual([e.source for _, e in hits], ["workbuddy"])
