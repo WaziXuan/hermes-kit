@@ -44,6 +44,12 @@ def register(ctx):
                 delegation_backend.make_provider(lambda: _setting(ctx, "subagent_models")))
         except Exception:
             logger.exception("hermes-kit: delegation backend not registered")
+    # /btw in a turn that is still running: keep the finished tool rounds instead of an empty snapshot
+    try:
+        from . import btw_snapshot
+        btw_snapshot.install()
+    except Exception:
+        logger.exception("hermes-kit: /btw snapshot fix not installed")
     # Attach once at load too, so tools gated on a configured CDP endpoint (browser_cdp) are offered
     # from the first turn instead of only after the first browser call.
     chrome_cdp.sync(enabled=_setting(ctx, "live_chrome", False))

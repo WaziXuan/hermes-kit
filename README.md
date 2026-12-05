@@ -93,6 +93,12 @@ hidden while the harness takes a screenshot, so the model never sees it. Clicks 
 (`element.click()`) and `browser_cdp` calls don't move it. Turning the setting off removes the block on
 the next browser call; the agent's own code in that file is left alone.
 
+**/btw during a running turn** (`btw_snapshot.py`, always on): Hermes trims the /btw snapshot back to
+the last finished assistant reply, so a question asked during a long first turn (only tool calls so far)
+got an empty conversation and answered "no context". The plugin keeps the snapshot up to the last fully
+answered tool round and closes it with a note that the task is still running. Applies after a gateway
+restart.
+
 **Session Finder MCP** (`servers/session_finder_stdio.py`). Run the Windows installer from
 [Session Finder](https://github.com/WaziXuan/session-finder), then rerun `bootstrap.ps1`.
 The installer supports Windows machines with Hermes as their only agent client.
