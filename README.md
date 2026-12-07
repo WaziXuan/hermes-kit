@@ -83,7 +83,10 @@ then paid Hy4 Flash (about 0.04 credits), then Gemini via agy-vision, or to agy-
 is set up.
 
 **Live Chrome** (`chrome_cdp.py`): with the setting on, browser tools attach to the Chrome you are using
-(it follows `DevToolsActivePort`; Chrome asks "Allow remote debugging?" on each connect).
+(it follows `DevToolsActivePort`; Chrome asks "Allow remote debugging?" on each connect). Because
+`browser_cdp` opens a new connection on every call (two with its target check), it is blocked while
+this setting is on, and the model is told to call `cdp(...)` inside `browser_exec`, whose harness keeps
+one connection open: one prompt per browser session instead of one per step.
 
 **Agent cursor** (`browser_cursor.py`): before each `browser_exec` the plugin keeps a marked block in the
 task workspace's `agent_helpers.py` (the harness loads that file into every call), which wraps the

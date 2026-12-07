@@ -119,6 +119,19 @@ class HookWiringTests(unittest.TestCase):
             chrome_cdp.sync = orig
         self.assertEqual(seen, [False, False, True, True])  # load + call, unset then on
 
+    def test_browser_cdp_blocked_only_with_live_chrome(self):
+        orig = chrome_cdp.sync
+        chrome_cdp.sync = lambda enabled: None
+        try:
+            on = self._hook({"live_chrome": True})
+            res = on(tool_name="browser_cdp", args={"method": "Target.getTargets"})
+            self.assertEqual(res["action"], "block")
+            self.assertIn("browser_exec", res["message"])
+            self.assertIsNone(on(tool_name="browser_exec", args={"code": "1"}))
+            self.assertIsNone(self._hook({})(tool_name="browser_cdp", args={"method": "Target.getTargets"}))
+        finally:
+            chrome_cdp.sync = orig
+
     def test_settings_switch_off_single_categories(self):
         cb = self._hook({"guard_installs": False, "guard_mail": False})
         self.assertIsNone(cb(tool_name="terminal", args={"command": "pip install x"}))

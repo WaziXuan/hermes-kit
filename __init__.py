@@ -24,7 +24,10 @@ def register(ctx):
 
     def pre_tool_call(*, tool_name=None, args=None, task_id=None, **_):
         if tool_name in chrome_cdp.BROWSER_TOOLS:
-            chrome_cdp.sync(enabled=_setting(ctx, "live_chrome", False))  # never raises
+            live = _setting(ctx, "live_chrome", False)
+            chrome_cdp.sync(enabled=live)  # never raises
+            if live and tool_name == "browser_cdp":
+                return chrome_cdp.BROWSER_CDP_BLOCK  # each call is a new connection = a new Chrome prompt
             if tool_name == "browser_exec":
                 browser_cursor.ensure(task_id, enabled=_setting(ctx, "agent_cursor", True))  # never raises
             return None

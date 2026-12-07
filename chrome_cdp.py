@@ -21,6 +21,16 @@ from typing import Callable, Optional
 logger = logging.getLogger(__name__)
 
 BROWSER_TOOLS = {"browser_exec", "browser_cdp", "browser_dialog"}
+# browser_cdp opens a fresh websocket per call (two with its target check), and the live Chrome asks
+# "Allow remote debugging?" for every one. browser_exec's harness keeps one connection open.
+BROWSER_CDP_BLOCK = {
+    "action": "block",
+    "message": ("browser_cdp is off while Hermes uses the user's live Chrome: every call opens a new "
+                "connection and Chrome makes the user click Allow each time. Use browser_exec instead and "
+                "call cdp('Domain.method', **params) inside it, e.g. cdp('Target.getTargets') or "
+                "cdp('Runtime.evaluate', expression='document.title', returnByValue=True); it reuses one "
+                "open connection."),
+}
 _PATH_RE = re.compile(r"^/devtools/browser/[A-Za-z0-9-]{1,64}$")
 _lock = threading.Lock()
 _owned: Optional[str] = None  # override this plugin published (None: we own nothing)
