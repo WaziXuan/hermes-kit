@@ -46,7 +46,7 @@ def _int(v, lo, hi, default):
         return default
 
 
-def _run(*args):
+def _run(*args, strict=False):
     env = dict(os.environ, SESSION_FINDER_LANG=os.environ.get("SESSION_FINDER_LANG", "zh"),
                PYTHONIOENCODING="utf-8")
     flags = 0x08000000 if _win else 0  # CREATE_NO_WINDOW
@@ -55,10 +55,15 @@ def _run(*args):
                            encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT, env=env,
                            stdin=subprocess.DEVNULL, creationflags=flags)
     except subprocess.TimeoutExpired:
-        return f"session-finder timed out after {RUN_TIMEOUT}s; narrow the search (host/source/fewer words)."
+        msg = f"session-finder timed out after {RUN_TIMEOUT}s; narrow the search (host/source/fewer words)."
+        if strict:
+            raise TimeoutError(msg) from None
+        return msg
     out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if (p.stderr or "").strip() else "")
     if len(out) > MAX_OUTPUT:
         out = out[:MAX_OUTPUT] + f"\n… [cut at {MAX_OUTPUT} chars; use max_chars / tail / grep to read less]"
+    if strict and p.returncode:
+        raise RuntimeError(out.strip() or f"session-finder exited with {p.returncode}")
     return out.strip() or "(no output)"
 
 
@@ -98,7 +103,10 @@ def t_grep(a):
 
 def t_show(a):
     s = _tag(a)
-    r = ["show", "--role", _role(a, "user"), "--host", _opt("host", a.get("host"))]
+    r = ["show", "--host", _opt("host", a.get("host"))]
+    if a.get("handoff") is True:
+        return _run(*r, "--handoff", "--", s, strict=True)
+    r += ["--role", _role(a, "user")]
     if _int(a.get("tail"), 0, 500, 0):
         r += ["--tail", str(_int(a.get("tail"), 0, 500, 0))]
     elif _int(a.get("head"), 0, 500, 0):
@@ -134,8 +142,9 @@ TOOLS = {
                        "context": _I, "deep": _B, "subagents": _B}, ["keywords"]),
     "show_session": (t_show, "Read one session by tag ('cl@DESKTOP|1a2b3c4d', 'cx|01a0fdb2' or an id prefix). "
                      "role user (default) | assistant | all. tail=N gives the last N messages (to continue where it "
-                     "left off). Never read a whole long session; use tail/head/grep/max_chars.",
-                     {"session": _S, "role": _S, "head": _I, "tail": _I, "max_chars": _I, "grep": _S, "host": _HOST},
+                     "left off). handoff=true returns a bounded evidence excerpt and replaces the message filters. "
+                     "Never read a whole long session; use handoff or tail/head/grep/max_chars.",
+                     {"session": _S, "role": _S, "head": _I, "tail": _I, "max_chars": _I, "grep": _S, "host": _HOST, "handoff": _B},
                      ["session"]),
     "session_files": (t_files, "List file paths that appeared in a session.",
                       {"session": _S, "limit": _I, "host": _HOST}, ["session"]),
