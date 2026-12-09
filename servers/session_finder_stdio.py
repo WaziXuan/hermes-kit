@@ -98,6 +98,8 @@ def t_grep(a):
 
 def t_show(a):
     s = _tag(a)
+    if a.get("handoff"):
+        return _run("show", "--handoff", "--host", _opt("host", a.get("host")), "--", s)
     r = ["show", "--role", _role(a, "user"), "--host", _opt("host", a.get("host"))]
     if _int(a.get("tail"), 0, 500, 0):
         r += ["--tail", str(_int(a.get("tail"), 0, 500, 0))]
@@ -134,8 +136,11 @@ TOOLS = {
                        "context": _I, "deep": _B, "subagents": _B}, ["keywords"]),
     "show_session": (t_show, "Read one session by tag ('cl@DESKTOP|1a2b3c4d', 'cx|01a0fdb2' or an id prefix). "
                      "role user (default) | assistant | all. tail=N gives the last N messages (to continue where it "
-                     "left off). Never read a whole long session; use tail/head/grep/max_chars.",
-                     {"session": _S, "role": _S, "head": _I, "tail": _I, "max_chars": _I, "grep": _S, "host": _HOST},
+                     "left off). handoff=true gives a fixed excerpt for continuing a session (first request, recent user "
+                     "turns, latest dialogue; ignores role/head/tail/max_chars/grep). Never read a whole long session; "
+                     "use handoff/tail/head/grep/max_chars.",
+                     {"session": _S, "role": _S, "head": _I, "tail": _I, "max_chars": _I, "grep": _S, "host": _HOST,
+                      "handoff": _B},
                      ["session"]),
     "session_files": (t_files, "List file paths that appeared in a session.",
                       {"session": _S, "limit": _I, "host": _HOST}, ["session"]),
